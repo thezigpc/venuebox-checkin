@@ -1,0 +1,22 @@
+{
+  "id": "checkin",
+  "name": "Check-in",
+  "kind": "app",
+  "version": "0.1.0",
+  "image": "ghcr.io/thezigpc/venuebox-checkin:0.1.0",
+  "port": 3016,
+  "sdk": { "version": "0.19.0", "level": 2 },
+  "routes": {
+    "player": "/",
+    "table": "/kiosk",
+    "admin": "/admin"
+  },
+  "routing": { "basePath": true },
+  "health": "/health",
+  "events": ["x-checkin-checked-in"],
+  "commands": [],
+  "brandable": ["displayName", "tagline", "accent"],
+  "resources": { "memory": "256m", "cpus": 1 },
+  "network": { "internet": false },
+  "env": { "DATA_DIR": "/data" }
+}

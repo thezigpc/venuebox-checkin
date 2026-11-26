@@ -1,0 +1,115 @@
+// HTTP helpers. Paths are written from the root ("/api/...") and go through bgUrl, which adds
+// the prefix the page runs under on a box or behind a proxy ("/checkin/api/..."; SDK 0.10.0).
+//
+// The kiosk's identity is an HttpOnly cookie the browser sends by itself (same origin); the
+// staff pages use a bearer token kept in localStorage.
+
+import { bgUrl } from "@bargames/sdk/client";
+import type { AdminState, CheckInResponse, KioskList, KioskState, MemberSearch, NewKioskInvite, PublicConfig, RevealedPhone, Settings, StaffKiosk, Today } from "@checkin/shared";
+
+const TOKEN_KEY = "checkin.staffToken";
+
+export function getToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage blocked: signed in until reload */
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: Record<string, unknown> | null = null,
+  ) {
+    super(message);
+  }
+}
+
+async function send(method: string, path: string, body?: unknown, staff = true): Promise<Response> {
+  const headers: Record<string, string> = {};
+  const token = staff ? getToken() : "";
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  try {
+    return await fetch(bgUrl(path), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", credentials: "same-origin" });
+  } catch {
+    throw new ApiError("Can't reach the server. Check the connection and try again.", 0);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, staff = true): Promise<T> {
+  const res = await send(method, path, body, staff);
+  const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+  if (!res.ok) throw new ApiError(json?.error ?? `The server answered ${res.status}.`, res.status, json);
+  return json as T;
+}
+
+export interface AuthStatus {
+  setupNeeded: boolean;
+  configured: boolean;
+  broken: boolean;
+  authenticated: boolean;
+  minPasswordLength: number;
+  /** On a box: the box's admin password signs in; show the sign-in form first. */
+  venueLogin?: boolean;
+  /** Whether a separate password may be set now. False on a box unless staff. */
+  setupAllowed?: boolean;
+}
+
+/** The kiosk's calls: no staff token, only the kiosk cookie. */
+export const kioskApi = {
+  me: (renew = false) => request<KioskState>("GET", `/api/kiosk/me${renew ? "?renew=1" : ""}`, undefined, false),
+  claim: (by: { token: string } | { code: string }) => request<{ kiosk: { name: string } }>("POST", "/api/kiosk/claim", by, false),
+  /** A refusal (not a phone number, slow down, not a kiosk) comes back as a value, not a throw. */
+  async checkIn(number: string): Promise<CheckInResponse> {
+    const res = await send("POST", "/api/kiosk/checkin", { number }, false);
+    const json = (await res.json().catch(() => null)) as CheckInResponse | null;
+    if (json && typeof json.ok === "boolean") return json;
+    throw new ApiError(`The server answered ${res.status}.`, res.status);
+  },
+  name: (nameToken: string, firstName: string) => request<{ firstName: string }>("POST", "/api/kiosk/name", { nameToken, firstName }, false),
+};
+
+export const api = {
+  config: () => request<PublicConfig>("GET", "/api/config"),
+
+  status: () => request<AuthStatus>("GET", "/api/admin/status"),
+  setup: (password: string) => request<{ token: string }>("POST", "/api/admin/setup", { password }),
+  login: (password: string) => request<{ token: string }>("POST", "/api/admin/login", { password }),
+  logout: () => request("POST", "/api/admin/logout", {}),
+
+  today: () => request<Today>("GET", "/api/admin/today"),
+  members: (q: string) => request<MemberSearch>("GET", `/api/admin/members?q=${encodeURIComponent(q)}`),
+  reveal: (id: string) => request<RevealedPhone>("POST", `/api/admin/members/${id}/reveal`, {}),
+  deleteMember: (id: string) => request<{ visitsRemoved: number }>("DELETE", `/api/admin/members/${id}`),
+  /** The members CSV, as a file to save. */
+  async exportMembers(): Promise<{ blob: Blob; filename: string }> {
+    const res = await send("POST", "/api/admin/export", { confirm: "export" });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError(json?.error ?? `The server answered ${res.status}.`, res.status);
+    }
+    const filename = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "members.csv";
+    return { blob: await res.blob(), filename };
+  },
+
+  kiosks: () => request<KioskList>("GET", "/api/admin/kiosks"),
+  addKiosk: (name: string) => request<{ invite: NewKioskInvite }>("POST", "/api/admin/kiosks", { name }),
+  cancelInvite: (id: string) => request<KioskList>("DELETE", `/api/admin/kiosks/invites/${id}`),
+  renameKiosk: (id: string, name: string) => request<{ kiosk: StaffKiosk }>("PUT", `/api/admin/kiosks/${id}`, { name }),
+  revokeKiosk: (id: string) => request<KioskList>("DELETE", `/api/admin/kiosks/${id}`),
+
+  state: () => request<AdminState>("GET", "/api/admin/state"),
+  saveSettings: (patch: Partial<Settings>) => request<{ value: Settings }>("PUT", "/api/admin/settings", patch),
+};

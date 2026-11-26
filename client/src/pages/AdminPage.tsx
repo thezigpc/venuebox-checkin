@@ -1,0 +1,563 @@
+// /admin: the staff page. Today's check-ins, members, kiosks, settings, and what happens to
+// patrons' phone numbers.
+//
+// Numbers are masked everywhere here; staff reveal one member's number on purpose, and it
+// hides again by itself. Destructive steps confirm on the page (not with a browser dialog:
+// the box's touch screens answer those "yes" by themselves).
+
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { BoxAdminLink, VenueAnnouncement } from "@bargames/gamekit/client";
+import { bgUrl, isOnBox } from "@bargames/sdk/client";
+import { COUNTRIES, LIMITS, type AdminState, type KioskList, type MemberSearch, type NewKioskInvite, type StaffKiosk, type StaffMember, type Today } from "@checkin/shared";
+import { api, ApiError } from "../api";
+import { Qr } from "../Qr";
+import { StaffGate, type Staff } from "../StaffGate";
+import { useVenue } from "../useVenue";
+
+const REVEAL_MS = 20_000;
+
+type Notify = (text: string, error?: boolean) => void;
+interface Ctx {
+  staff: Staff;
+  notify: Notify;
+  /** Runs a staff call; a 401 goes back to the sign-in, other errors show as a notice. */
+  run: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
+}
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const date = (iso: string) => new Date(iso).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** A button that asks "sure?" on the page before it acts. */
+function Confirm({ label, question, yes, onYes, danger = true }: { label: string; question: string; yes: string; onYes: () => void | Promise<void>; danger?: boolean }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking)
+    return (
+      <button type="button" className={danger ? "danger" : ""} onClick={() => setAsking(true)}>
+        {label}
+      </button>
+    );
+  return (
+    <span className="confirm" role="alertdialog" aria-label={question}>
+      <span>{question}</span>
+      <button
+        type="button"
+        className={danger ? "danger" : "primary"}
+        onClick={() => {
+          setAsking(false);
+          void onYes();
+        }}
+      >
+        {yes}
+      </button>
+      <button type="button" onClick={() => setAsking(false)}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
+// ------------------------------------------------------------------ today
+function TodayCard({ ctx, refreshKey }: { ctx: Ctx; refreshKey: number }) {
+  const [today, setToday] = useState<Today | null>(null);
+  const { run } = ctx;
+  const load = useCallback(async () => {
+    const t = await run(api.today);
+    if (t) setToday(t);
+  }, [run]);
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), 15_000);
+    return () => clearInterval(timer);
+  }, [load, refreshKey]);
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>Today's check-ins</h2>
+        <span className="big-count" aria-label={today ? plural(today.count, "check-in") : undefined}>
+          {today ? today.count : "…"}
+        </span>
+      </div>
+      {today && <p className="muted small">Since {time(today.since)}. Newest first.</p>}
+      {today && today.checkIns.length === 0 && <p className="muted">Nobody has checked in yet today.</p>}
+      {today && today.checkIns.length > 0 && (
+        <ul className="rows">
+          {today.checkIns.map((c) => (
+            <li key={`${c.memberId}-${c.at}`}>
+              <span className="when">{time(c.at)}</span>
+              <span className="who">{c.firstName || <span className="muted">No name</span>}</span>
+              <span className="phone">{c.phoneMasked}</span>
+              <span className={`tag${c.firstVisit ? " is-new" : ""}`}>{c.firstVisit ? "First visit" : `Visit ${c.visit}`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {today && today.count > today.checkIns.length && <p className="muted small">Showing the latest {today.checkIns.length}.</p>}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ members
+function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () => void }) {
+  const [full, setFull] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const reveal = async () => {
+    const r = await ctx.run(() => api.reveal(m.id));
+    if (!r) return;
+    setFull(r.phone);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setFull(""), REVEAL_MS);
+  };
+  const remove = async () => {
+    const r = await ctx.run(() => api.deleteMember(m.id));
+    if (!r) return;
+    ctx.notify(`Deleted${m.firstName ? ` ${m.firstName}` : ""}: the member and ${plural(r.visitsRemoved, "visit")}.`);
+    onGone();
+  };
+
+  return (
+    <li className="member">
+      <div className="member-main">
+        <span className="who">{m.firstName || <span className="muted">No name</span>}</span>
+        <span className="phone">{full || m.phoneMasked}</span>
+        <span className="muted small">
+          {plural(m.visitCount, "visit")} · last {date(m.lastSeen)} · first {date(m.firstSeen)}
+        </span>
+      </div>
+      <div className="member-actions">
+        {full ? (
+          <button type="button" onClick={() => setFull("")}>
+            Hide number
+          </button>
+        ) : (
+          <button type="button" onClick={() => void reveal()}>
+            Show number
+          </button>
+        )}
+        <Confirm label="Delete" question="Delete this member and their visits?" yes="Yes, delete" onYes={remove} />
+      </div>
+    </li>
+  );
+}
+
+function MembersCard({ ctx, onChanged }: { ctx: Ctx; onChanged: () => void }) {
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<MemberSearch | null>(null);
+  const { run } = ctx;
+  const search = useCallback(
+    async (text: string) => {
+      const r = await run(() => api.members(text));
+      if (r) setFound(r);
+    },
+    [run],
+  );
+  useEffect(() => {
+    const t = setTimeout(() => void search(q.trim()), 250);
+    return () => clearTimeout(t);
+  }, [q, search]);
+
+  return (
+    <section className="card">
+      <h2>Members</h2>
+      <form onSubmit={(e) => (e.preventDefault(), void search(q.trim()))}>
+        <label>
+          Find a member
+          <input type="text" value={q} maxLength={40} placeholder="Last 4 digits, or a first name" onChange={(e) => setQ(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        </label>
+      </form>
+      {found && (
+        <p className="muted small">
+          {q.trim() ? `${plural(found.total, "match", "matches")}.` : `${plural(found.total, "member")}, most recent first.`}
+          {found.total > found.members.length && ` Showing ${found.members.length}; search to narrow it down.`}
+        </p>
+      )}
+      {found && found.members.length > 0 && (
+        <ul className="rows">
+          {found.members.map((m) => (
+            <MemberRow
+              key={m.id}
+              m={m}
+              ctx={ctx}
+              onGone={() => {
+                void search(q.trim());
+                onChanged();
+              }}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ kiosks
+function InviteCard({ invite, onDone }: { invite: NewKioskInvite; onDone: () => void }) {
+  const url = new URL(bgUrl(invite.path), location.origin).toString();
+  const [copied, setCopied] = useState(false);
+  const [left, setLeft] = useState(() => Date.parse(invite.expiresAt) - Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setLeft(Date.parse(invite.expiresAt) - Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [invite.expiresAt]);
+  useEffect(() => {
+    if (left <= 0) onDone();
+  }, [left, onDone]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* no clipboard here: the link is on the page to copy by hand */
+    }
+  };
+  const mins = Math.max(0, Math.ceil(left / 60_000));
+  return (
+    <div className="invite">
+      <h3>Set up “{invite.name}”</h3>
+      <p>On the screen that will be the kiosk, do one of these. It works once, on one screen, for the next {plural(mins, "minute")}.</p>
+      <div className="invite-ways">
+        <div>
+          <strong>Scan or open the link</strong>
+          <Qr url={url} className="invite-qr" />
+          <input type="text" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label="Kiosk link" />
+          <button type="button" onClick={() => void copy()}>
+            {copied ? "Copied" : "Copy link"}
+          </button>
+        </div>
+        <div>
+          <strong>Or type this code on the screen</strong>
+          <p className="invite-code">{invite.code.replace(/(\d{4})(\d{4})/, "$1 $2")}</p>
+          <p className="muted small">
+            For a touch screen plugged into the box: on the box's TVs page, show Check-in on that screen, tap <em>Enter setup code</em> there, and type the code.
+          </p>
+        </div>
+      </div>
+      <p className="muted small">Anyone with this link or code can make their device a kiosk until it's used, so don't share it.</p>
+      <button type="button" className="primary" onClick={onDone}>
+        Done
+      </button>
+    </div>
+  );
+}
+
+function KioskRow({ k, ctx, onChange }: { k: StaffKiosk; ctx: Ctx; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(k.name);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const r = await ctx.run(() => api.renameKiosk(k.id, name));
+    if (!r) return;
+    setEditing(false);
+    onChange();
+  };
+  const revoke = async () => {
+    const r = await ctx.run(() => api.revokeKiosk(k.id));
+    if (!r) return;
+    ctx.notify(`“${k.name}” can't check people in any more.`);
+    onChange();
+  };
+  if (editing)
+    return (
+      <li className="member">
+        <form className="rename" onSubmit={save}>
+          <input type="text" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label="Kiosk name" autoFocus required />
+          <button className="primary" disabled={!name.trim()}>
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setName(k.name);
+              setEditing(false);
+            }}
+          >
+            Cancel
+          </button>
+        </form>
+      </li>
+    );
+  return (
+    <li className="member">
+      <div className="member-main">
+        <span className="who">{k.name}</span>
+        <span className="muted small">
+          Added {date(k.createdAt)} · {k.lastCheckInAt ? `last check-in ${date(k.lastCheckInAt)}, ${time(k.lastCheckInAt)}` : "no check-ins yet"}
+        </span>
+      </div>
+      <div className="member-actions">
+        <button type="button" onClick={() => setEditing(true)}>
+          Rename
+        </button>
+        <Confirm label="Revoke" question="Stop this screen checking people in?" yes="Yes, revoke" onYes={revoke} />
+      </div>
+    </li>
+  );
+}
+
+function KiosksCard({ ctx }: { ctx: Ctx }) {
+  const [list, setList] = useState<KioskList | null>(null);
+  const [name, setName] = useState("");
+  const [invite, setInvite] = useState<NewKioskInvite | null>(null);
+  const { run } = ctx;
+  const load = useCallback(async () => {
+    const r = await run(api.kiosks);
+    if (r) setList(r);
+  }, [run]);
+  useEffect(() => {
+    void load();
+    // A screen that opens its link shows up here by itself.
+    const t = setInterval(() => void load(), 5000);
+    return () => clearInterval(t);
+  }, [load]);
+  // The link was used: the invite is gone from the list, so put its card away.
+  useEffect(() => {
+    if (invite && list && !list.invites.some((i) => i.id === invite.id)) {
+      setInvite(null);
+      if (list.kiosks.some((k) => k.name === invite.name)) ctx.notify(`“${invite.name}” is set up.`);
+    }
+  }, [invite, list, ctx]);
+
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    const r = await run(() => api.addKiosk(name));
+    if (!r) return;
+    // The list first, so it already holds this invite: the card closes when it leaves the list.
+    const fresh = await run(api.kiosks);
+    if (fresh) setList(fresh);
+    setInvite(r.invite);
+    setName("");
+  };
+  const closeInvite = useCallback(() => {
+    setInvite(null);
+    void load();
+  }, [load]);
+
+  return (
+    <section className="card">
+      <h2>Kiosks</h2>
+      <p className="muted small">Only a screen set up here can check people in. Opening the kiosk page anywhere else does nothing.</p>
+      {list && list.kiosks.length === 0 && !invite && <p className="muted">No kiosks yet. Add one for each screen people check in on.</p>}
+      {list && list.kiosks.length > 0 && (
+        <ul className="rows">
+          {list.kiosks.map((k) => (
+            <KioskRow key={k.id} k={k} ctx={ctx} onChange={() => void load()} />
+          ))}
+        </ul>
+      )}
+      {list &&
+        list.invites
+          .filter((i) => i.id !== invite?.id)
+          .map((i) => (
+            <p key={i.id} className="muted small pending">
+              “{i.name}” is waiting to be set up (until {time(i.expiresAt)}).{" "}
+              <button type="button" className="link" onClick={() => void run(() => api.cancelInvite(i.id)).then((r) => r && setList(r))}>
+                Cancel it
+              </button>
+            </p>
+          ))}
+      {invite ? (
+        <InviteCard invite={invite} onDone={closeInvite} />
+      ) : (
+        <form className="add-kiosk" onSubmit={add}>
+          <label>
+            Add a kiosk
+            <input type="text" value={name} maxLength={40} placeholder="Its name, e.g. Front door" onChange={(e) => setName(e.target.value)} autoComplete="off" />
+          </label>
+          <button className="primary">Add a kiosk</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ settings + privacy
+type NumberKey = keyof typeof LIMITS;
+const NUMBER_FIELDS: { key: NumberKey; label: string; hint: string }[] = [
+  { key: "repeatWindowHours", label: "Same number again counts as one visit for (hours)", hint: "Checking in twice within this time says “You're already checked in”." },
+  { key: "retentionDays", label: "Keep visits for (days)", hint: "Older visits are deleted automatically. Members and their visit counts stay until you delete them." },
+];
+
+function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminState; onSaved: () => void; onBox: boolean }) {
+  const [name, setName] = useState(state.settings.name);
+  const [country, setCountry] = useState(state.settings.country);
+  // Number fields are text while typing (kit 0.10.4: type="text" inputMode="numeric"), so a
+  // field can be emptied and retyped; the server checks the ranges on save.
+  const [numbers, setNumbers] = useState<Record<NumberKey, string>>(() => Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, String(state.settings[f.key])])) as Record<NumberKey, string>);
+  const [saving, setSaving] = useState(false);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const patch = { name, country, ...Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, numbers[f.key] === "" ? NaN : Number(numbers[f.key])])) };
+    const r = await ctx.run(() => api.saveSettings(patch));
+    setSaving(false);
+    if (!r) return;
+    ctx.notify("Saved. Kiosks pick it up within half a minute.");
+    onSaved();
+  };
+  const countries = COUNTRIES.some((c) => c.code === country) ? COUNTRIES : [...COUNTRIES, { code: country, name: country }];
+
+  return (
+    <form className="card settings" onSubmit={save}>
+      <h2>Settings</h2>
+      {!onBox && (
+        <label>
+          Name
+          <input type="text" value={name} maxLength={60} placeholder="Check-in" onChange={(e) => setName(e.target.value)} />
+        </label>
+      )}
+      <label>
+        Country
+        <select value={country} onChange={(e) => setCountry(e.target.value)}>
+          {countries.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <span className="muted small">How numbers typed on the kiosk are read and shown.</span>
+      </label>
+      {NUMBER_FIELDS.map((f) => (
+        <label key={f.key}>
+          {f.label}
+          <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={4} value={numbers[f.key] ?? ""} onChange={(e) => setNumbers({ ...numbers, [f.key]: e.target.value.replace(/[^0-9]/g, "") })} required />
+          <span className="muted small">
+            {LIMITS[f.key][0]} to {LIMITS[f.key][1]}. {f.hint}
+          </span>
+        </label>
+      ))}
+      <button className="primary" disabled={saving}>
+        {saving ? "Saving…" : "Save"}
+      </button>
+    </form>
+  );
+}
+
+function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
+  const where = state.onBox ? "this box" : "this server";
+  const exportCsv = async () => {
+    const r = await ctx.run(api.exportMembers);
+    if (!r) return;
+    const url = URL.createObjectURL(r.blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = r.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    ctx.notify("Exported. The file holds every member's full number: keep it somewhere safe.");
+  };
+  return (
+    <section className="card privacy">
+      <h2>Patrons' phone numbers</h2>
+      <ul>
+        <li>
+          <strong>Numbers stay on {where} only.</strong> They're never sent anywhere else{state.onBox ? " (on the box, check-in has no internet access at all)" : ""}, and never to other apps or to Home Assistant, which only
+          hear “someone checked in”.
+        </li>
+        <li>Numbers are hidden except for the last four digits. “Show number” shows one member's number for 20 seconds, and the server notes that it was shown.</li>
+        <li>“Delete” removes a member and all their visits, for anyone who asks.</li>
+        <li>
+          Visits are deleted after {plural(state.settings.retentionDays, "day")}. Nobody is texted: check-in doesn't send messages.
+        </li>
+      </ul>
+      <p className="muted small">
+        Now: {plural(state.counts.members, "member")}, {plural(state.counts.visits, "visit")} kept, {plural(state.counts.kiosks, "kiosk")}.
+      </p>
+      <div className="export">
+        <Confirm label="Export members (CSV)" question="The file will hold every member's full phone number. Export it?" yes="Yes, export" onYes={exportCsv} danger={false} />
+        <span className="muted small">For the owner: phone, first name, first and last visit, visit count.</span>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ page
+function StaffPage({ staff }: { staff: Staff }) {
+  const venue = useVenue();
+  const [state, setState] = useState<AdminState | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const [changed, setChanged] = useState(0);
+
+  const notify = useCallback<Notify>((text, error = false) => setNotice({ text, error }), []);
+  const run = useCallback(
+    async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+      try {
+        return await fn();
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) staff.expired();
+        else notify(err instanceof Error ? err.message : "That didn't work.", true);
+        return undefined;
+      }
+    },
+    [staff, notify],
+  );
+  const ctxRef = useRef<Ctx>({ staff, notify, run });
+  ctxRef.current = { staff, notify, run };
+  const [ctx] = useState<Ctx>(() => ({ staff, notify: (t, e) => ctxRef.current.notify(t, e), run: (fn) => ctxRef.current.run(fn) }));
+
+  const load = useCallback(async () => {
+    const s = await run(api.state);
+    if (s) setState(s);
+  }, [run]);
+  useEffect(() => {
+    document.title = "Check-in: staff";
+    void load();
+  }, [load, changed]);
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  return (
+    <>
+      <header className="host-header">
+        <h1>Check-in</h1>
+        <nav>
+          <a href={bgUrl("/kiosk")} target="_blank" rel="noreferrer">
+            Kiosk page
+          </a>
+          <button className="link" onClick={() => void staff.signOut()}>
+            Sign out
+          </button>
+        </nav>
+      </header>
+      {notice && (
+        <div className={`notice-bar${notice.error ? " is-error" : ""}`} role="status">
+          <span>{notice.text}</span>
+          <button className="link" onClick={() => setNotice(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+      <div className="grid">
+        <TodayCard ctx={ctx} refreshKey={changed} />
+        <MembersCard ctx={ctx} onChanged={() => setChanged((n) => n + 1)} />
+        <KiosksCard ctx={ctx} />
+        {state && <SettingsCard key={JSON.stringify(state.settings)} ctx={ctx} state={state} onSaved={() => setChanged((n) => n + 1)} onBox={isOnBox(venue)} />}
+        {state && <PrivacyCard ctx={ctx} state={state} />}
+      </div>
+    </>
+  );
+}
+
+export function AdminPage(): ReactNode {
+  const venue = useVenue();
+  return (
+    <div className="page host">
+      <VenueAnnouncement ctx={venue} />
+      {isOnBox(venue) && (
+        <div className="box-admin">
+          <BoxAdminLink ctx={venue} />
+        </div>
+      )}
+      <StaffGate title="Check-in: staff">{(staff) => <StaffPage staff={staff} />}</StaffGate>
+    </div>
+  );
+}

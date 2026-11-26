@@ -1,0 +1,651 @@
+/* The venue's theme on a box (--venue-*), check-in's own dark look otherwise. */
+:root {
+  --bg: var(--venue-bg, #14121a);
+  --surface: var(--venue-surface, #221f2b);
+  --text: var(--venue-text, #f4f1ea);
+  --primary: var(--venue-primary, #f0a35e);
+  --on-primary: var(--venue-on-primary, #1d1208);
+  --accent: var(--venue-accent, #7cc6c0);
+  --font: var(--venue-font, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  --radius: var(--venue-radius, 14px);
+  --muted: color-mix(in srgb, var(--text) 64%, transparent);
+  --line: color-mix(in srgb, var(--text) 15%, transparent);
+  --danger: #e5675c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+}
+h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.75rem;
+}
+h3 {
+  font-size: 1.05rem;
+  margin: 0 0 0.5rem;
+}
+a {
+  color: var(--accent);
+}
+
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 0.85rem;
+}
+.error {
+  color: var(--danger);
+}
+.center {
+  text-align: center;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+button {
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border-radius: calc(var(--radius) * 0.7);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: transparent;
+  font-weight: 600;
+}
+button.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+button.link {
+  background: none;
+  border: none;
+  padding: 0.25rem;
+  min-height: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+label .muted {
+  font-weight: 400;
+}
+input[type="text"],
+input:not([type]),
+input[type="password"],
+select {
+  width: 100%;
+  padding: 0.7rem 0.8rem;
+  border-radius: calc(var(--radius) * 0.6);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 16px; /* no zoom on iOS */
+  font-weight: 400;
+}
+
+.page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-bottom: var(--bargames-announcement-bottom, 0px);
+}
+.page.center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  gap: 0.5rem;
+}
+.home p {
+  max-width: 28rem;
+}
+
+/* ------------------------------------------------------------------ kiosk (/kiosk)
+   Everything is sized in --k: 1% of the height of the largest 16:9 box that fits a landscape
+   screen (10.8 px at 1920x1080, 7.2 px at 720p), or of a 5:8 box on a portrait one. So the
+   keypad is the same share of the screen at 720p, 1080p and 4K, and on a tablet held upright. */
+.kiosk {
+  --k: min(1vh, 0.5625vw);
+  position: fixed;
+  inset: 0;
+  padding: calc(var(--k) * 5) calc(var(--k) * 7);
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-size: calc(var(--k) * 4);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.kiosk h1 {
+  margin: 0;
+  font-size: calc(var(--k) * 7.5);
+  text-wrap: balance;
+}
+.kiosk p {
+  margin: 0;
+}
+.kiosk button {
+  touch-action: manipulation;
+}
+
+.k-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--k) * 3.5);
+  text-align: center;
+}
+.k-center h1,
+.k-center .k-sub {
+  max-width: calc(var(--k) * 130);
+}
+
+.k-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--k) * 7);
+}
+.k-side {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--k) * 2.5);
+  min-width: 0;
+}
+
+.k-brand {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--k) * 2);
+  min-height: calc(var(--k) * 6);
+}
+.k-center .k-brand {
+  justify-content: center;
+}
+.k-brand:empty {
+  display: none;
+}
+.k-logo {
+  max-height: calc(var(--k) * 9);
+  max-width: calc(var(--k) * 30);
+  object-fit: contain;
+}
+.k-venue {
+  font-size: calc(var(--k) * 4);
+  font-weight: 600;
+  color: var(--accent);
+}
+.k-sub {
+  font-size: calc(var(--k) * 4.2);
+  color: var(--muted);
+}
+
+.k-number {
+  display: flex;
+  align-items: center;
+  height: calc(var(--k) * 15);
+  padding: 0 calc(var(--k) * 3);
+  border-radius: var(--radius);
+  border: calc(var(--k) * 0.3) solid var(--line);
+  background: var(--surface);
+  font-size: calc(var(--k) * 8.6);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.k-number.is-long {
+  font-size: calc(var(--k) * 6.4);
+}
+.k-code {
+  letter-spacing: 0.08em;
+}
+.k-placeholder {
+  color: color-mix(in srgb, var(--text) 30%, transparent);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.k-error {
+  min-height: calc(var(--k) * 4.6);
+  font-size: calc(var(--k) * 3.6);
+  line-height: 1.25;
+  color: var(--danger);
+}
+.k-fine {
+  font-size: calc(var(--k) * 2.6);
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.k-button {
+  min-height: calc(var(--k) * 14);
+  padding: 0 calc(var(--k) * 6);
+  border: none;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: calc(var(--k) * 5.6);
+  font-weight: 700;
+}
+.k-button:disabled {
+  opacity: 0.35;
+}
+.k-button:not(:disabled):active {
+  filter: brightness(0.88);
+}
+.k-link {
+  align-self: flex-start;
+  min-height: calc(var(--k) * 9);
+  padding: 0 calc(var(--k) * 2);
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: calc(var(--k) * 4);
+  text-decoration: underline;
+}
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, calc(var(--k) * 22));
+  grid-auto-rows: calc(var(--k) * 19.5);
+  gap: calc(var(--k) * 2.4);
+}
+.key {
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--radius);
+  border: calc(var(--k) * 0.3) solid var(--line);
+  background: var(--surface);
+  font-size: calc(var(--k) * 9);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.key-word {
+  font-size: calc(var(--k) * 4.4);
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+}
+.key:not(:disabled):active {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.key:disabled {
+  opacity: 0.6;
+}
+
+/* The first-name step sits at the top and never moves: the box's on-screen keyboard (about a
+   third of the screen) opens under it, and closes when Done is tapped. If the layout followed
+   the keyboard, the button would slide out from under the finger mid-tap. */
+.k-name {
+  justify-content: flex-start;
+  gap: calc(var(--k) * 2.6);
+  padding-top: calc(var(--k) * 6);
+}
+.kiosk .k-input {
+  width: min(calc(var(--k) * 90), 100%);
+  height: calc(var(--k) * 13);
+  padding: 0 calc(var(--k) * 3);
+  border-radius: var(--radius);
+  border: calc(var(--k) * 0.3) solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: calc(var(--k) * 7);
+  font-weight: 600;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.k-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+.k-row {
+  display: flex;
+  gap: calc(var(--k) * 3);
+}
+.k-name .k-button {
+  min-width: calc(var(--k) * 44);
+  min-height: calc(var(--k) * 12);
+}
+
+.k-welcome {
+  width: 100%;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  font-family: inherit;
+  cursor: default;
+}
+.k-check {
+  width: calc(var(--k) * 22);
+  height: calc(var(--k) * 22);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: calc(var(--k) * 14);
+  font-weight: 700;
+  line-height: 1;
+}
+.k-welcome h1 {
+  font-size: calc(var(--k) * 9.5);
+}
+.k-visit {
+  font-size: calc(var(--k) * 6.5);
+  font-weight: 600;
+  color: var(--primary);
+}
+
+/* Upright screens (a tablet on a stand, a phone): the keypad goes under the number. */
+@media (max-aspect-ratio: 1/1) {
+  .kiosk {
+    --k: min(1vw, 0.625vh);
+    padding: calc(var(--k) * 5) calc(var(--k) * 6);
+  }
+  .k-split {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    justify-items: center;
+    gap: calc(var(--k) * 4);
+  }
+  .k-side {
+    width: calc(var(--k) * 86);
+    gap: calc(var(--k) * 2);
+    text-align: center;
+  }
+  .k-brand {
+    justify-content: center;
+  }
+  .k-number {
+    justify-content: center;
+    height: calc(var(--k) * 14);
+  }
+  .k-link {
+    align-self: center;
+  }
+  .keypad {
+    grid-template-columns: repeat(3, calc(var(--k) * 27));
+    grid-auto-rows: calc(var(--k) * 16.5);
+  }
+  .k-fine {
+    font-size: calc(var(--k) * 2.9);
+  }
+  .k-center h1,
+  .k-center .k-sub {
+    max-width: calc(var(--k) * 88);
+  }
+}
+
+/* ------------------------------------------------------------------ staff (/admin) */
+.host {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 16px calc(32px + var(--bargames-keyboard, 0px));
+}
+.box-admin {
+  padding-top: 0.75rem;
+}
+.host-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 1rem 0;
+}
+.host-header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+.host-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.notice-bar {
+  position: sticky;
+  top: var(--bargames-announcement-top, 0px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: calc(var(--radius) * 0.7);
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.notice-bar.is-error {
+  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.notice-bar .link {
+  font-size: 1.3rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.auth {
+  max-width: 420px;
+  margin: 12vh auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.auth h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+.auth p {
+  margin: 0;
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.big-count {
+  font-size: 2.2rem;
+  font-weight: 700;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+.card > p {
+  margin: 0 0 0.6rem;
+}
+.rows {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+}
+.when {
+  width: 5.2rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.who {
+  font-weight: 600;
+  min-width: 7rem;
+}
+.who .muted {
+  font-weight: 400;
+}
+.phone {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tag {
+  margin-left: auto;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.tag.is-new {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.member {
+  justify-content: space-between;
+}
+.member-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1rem;
+  min-width: 0;
+}
+.member-actions,
+.confirm,
+.rename,
+.export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.rename {
+  width: 100%;
+}
+.rename input {
+  flex: 1;
+  min-width: 10rem;
+}
+.confirm > span {
+  font-weight: 600;
+}
+.pending {
+  margin: 0.6rem 0 0;
+}
+.add-kiosk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+.add-kiosk label {
+  flex: 1;
+  min-width: 14rem;
+}
+.invite {
+  margin-top: 1rem;
+  padding: 1rem;
+  border-radius: calc(var(--radius) * 0.8);
+  border: 1px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.invite p {
+  margin: 0;
+}
+.invite-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1.25rem;
+}
+.invite-ways > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.invite-qr {
+  width: 200px;
+  background: #fff;
+  padding: 8px;
+  border-radius: 10px;
+  line-height: 0;
+}
+.invite-qr svg {
+  width: 100%;
+  height: auto;
+}
+.invite-code {
+  font-size: 2.4rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+.invite > button {
+  align-self: flex-start;
+}
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.settings > button {
+  align-self: flex-start;
+  min-width: 8rem;
+}
+.privacy ul {
+  margin: 0 0 0.75rem;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  line-height: 1.45;
+}
