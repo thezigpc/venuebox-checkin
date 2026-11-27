@@ -2,8 +2,9 @@
 // patrons' phone numbers.
 //
 // Numbers are masked everywhere here; staff reveal one member's number on purpose, and it
-// hides again by itself. Destructive steps confirm on the page (not with a browser dialog:
-// the box's touch screens answer those "yes" by themselves).
+// hides again by itself. Destructive steps confirm on the page, not with a browser dialog, so
+// they behave the same on every screen (a box touch screen in the old devtools touch mode
+// answers dialogs "yes" by itself).
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { BoxAdminLink, VenueAnnouncement } from "@bargames/gamekit/client";

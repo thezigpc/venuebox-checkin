@@ -125,8 +125,9 @@ until SDK 0.20.0's `bg.screen(req)`. An iPad or PC keeps its cookie.
 - **Retention:** visits older than the setting (default 365 days, 30 to 1825) are deleted at
   start, hourly, and when the setting is shortened. Members and their visit counts stay until
   staff delete them.
-- Destructive steps confirm on the page, not with a browser dialog (the box's touch screens
-  answer dialogs "yes" by themselves).
+- Destructive steps confirm on the page, not with a browser dialog, so they behave the same
+  on every screen (a box touch screen in the old `LOCAL_TOUCH=devtools` mode answers dialogs
+  "yes" by itself).
 
 ## Seams for later (no behaviour in 0.1.0)
 - **`MemberStore`** (`server/src/members.ts`): all member storage. Methods: `findByPhone`, `get`,
