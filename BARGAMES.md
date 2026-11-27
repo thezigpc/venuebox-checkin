@@ -207,11 +207,13 @@ first-name step is now pinned to the top).
   - Memory 23 MiB of 256 MiB. Not killed, no restarts. No phone number in `docker logs`.
 
 ## Image
-- `ghcr.io/thezigpc/venuebox-checkin:0.1.0`, to be published by
+- `ghcr.io/thezigpc/venuebox-checkin:<version>`, published by
   `.github/workflows/publish-image.yml` (the snippet, unchanged).
-- **Not published yet:** the GitHub repo doesn't exist. The user decides (suggested
-  `thezigpc/venuebox-checkin`). After the first push: run the workflow by hand once, make the
-  package public, and check an anonymous pull returns 200.
+- Repo: https://github.com/thezigpc/venuebox-checkin (public).
+- **0.1.0 is published** (2026-11-26): commit f2a89c6, "Publish image" run 45919756500, green
+  in 40 s. An anonymous pull of 0.1.0 returned 200, so the package is public and a box can
+  pull it.
+- Not installed on any box yet.
 
 ## SDK requests
 1. **A member/identity API in core** (GameBroker: SDK 0.20.0, to be agreed with the user).
