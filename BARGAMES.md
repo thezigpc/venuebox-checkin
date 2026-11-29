@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.5.0 (2026-11-29).** The **counter screen** (`/counter`): a staff tablet beside the kiosk.
+**0.5.0 (published 2026-11-29, not on the box yet).** The **counter screen** (`/counter`): a staff tablet beside the kiosk.
 - Each check-in shows up as it happens (long polling `/api/admin/live`: plain requests that
   wait up to 20 s, so nothing to set up on the gateway; 81 ms from the kiosk's tap to the
   counter on the mock box). "Already checked in" shows too. An optional chime.
@@ -397,6 +397,9 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
+- **0.5.0 is published** (2026-11-29): commit cd60166, "Publish image" run 46309597149, green
+  in 51 s. An anonymous pull of the 0.5.0 manifest returned 200, digest
+  `sha256:63f546a1324d1c4c1380b6fc1c9a2226038647ca949da9773ff2c7d65ddbcb3e`.
 - **0.4.0 is published** (2026-11-29, on the box the same day; GameBroker checked that sharp
   loads and encodes inside the container): commit 91fddb0, "Publish image" run 46308319872, green
   in 46 s. An anonymous pull of the 0.4.0 manifest returned 200, digest
