@@ -1,7 +1,8 @@
 // The HTTP app. Built by a function so tests can run it in-process with their own data dir.
 //
 // Kiosk:  /api/kiosk/*  a screen learns whether it's a kiosk, becomes one (one-time link or
-//         code), and checks people in. Everything but "me" and "claim" needs the kiosk cookie.
+//         code), and checks people in. Everything but "me" and "claim" needs a kiosk, or (when
+//         staff turned phone check-in on) a phone at the venue.
 // Staff:  /api/admin/*  behind the kit's admin sign-in (box staff sign-in, the box's password,
 //         or the app's own password standalone): today, members, kiosks, settings, export.
 //
@@ -9,7 +10,7 @@
 // event, and the only response that carries a full one is the staff's "reveal" (and the
 // owner's export).
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { maskEmail } from "@bargames/sdk";
@@ -38,7 +39,7 @@ import {
   type StaffMember,
   type Today,
 } from "@checkin/shared";
-import { CHECKED_IN_EVENT, venueCountry, venueName, venueTimeZone } from "./bargames.js";
+import { CHECKED_IN_EVENT, venueCountry, venueName, venueOpen, venueTimeZone } from "./bargames.js";
 import { CheckInService, type CheckInRefusal } from "./checkin.js";
 import type { CheckInHooks } from "./hooks.js";
 import { KIOSK_COOKIE, KIOSK_COOKIE_MAX_AGE_S, KioskRegistry, readCookie, type Kiosk, type KioskInvite } from "./kiosks.js";
@@ -85,6 +86,11 @@ export const CHECKINS_PER_MINUTE = 30;
 export const CLAIM_FAILS_PER_IP = 8;
 export const CLAIM_FAILS_TOTAL = 40;
 const CLAIM_WINDOW = 10 * MINUTE;
+/** A phone checking in from its own page: tries in ten minutes, and people in twelve hours. */
+export const PHONE_TRIES = 12;
+const PHONE_TRIES_WINDOW = 10 * MINUTE;
+export const PHONE_CHECKINS = 5;
+const PHONE_CHECKINS_WINDOW = 12 * 60 * MINUTE;
 const MEMBER_LIST_LIMIT = 50;
 const MEMBER_ID = /^[a-f0-9]{16}$/;
 
@@ -171,7 +177,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   }
   await sweep();
   const sweeper = setInterval(() => {
-    limiter.prune(CLAIM_WINDOW);
+    limiter.prune(PHONE_CHECKINS_WINDOW);
     service.prune();
     void refreshCountry();
     void sweep().catch((err: unknown) => log.error("visits", "sweep failed", { err: String(err) }));
@@ -192,6 +198,8 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     name: string;
     /** One of the box's own screens, as opposed to a screen staff set up with a link or code. */
     boxScreen: boolean;
+    /** Not a kiosk at all: a patron's own phone at the venue (see phoneState). */
+    phone: boolean;
   }
 
   /** The kiosk a screen became with a setup link or code (our signed cookie). */
@@ -207,9 +215,47 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
    */
   function isKiosk(req: Request): KioskRef | undefined {
     const screen = bg.screen(req);
-    if (screen) return { id: `screen:${screen.id}`, name: screen.name || "Box screen", boxScreen: true };
+    if (screen) return { id: `screen:${screen.id}`, name: screen.name || "Box screen", boxScreen: true, phone: false };
     const k = cookieKiosk(req);
-    return k && { id: k.id, name: k.name, boxScreen: false };
+    return k && { id: k.id, name: k.name, boxScreen: false, phone: false };
+  }
+
+  // Phones are told apart by their address on the venue's network. The address itself isn't
+  // kept or logged: only this run's salted hash of it.
+  const phoneSalt = randomBytes(16);
+  const phoneId = (req: Request) => `phone:${createHash("sha256").update(phoneSalt).update(bg.clientIp(req)).digest("hex").slice(0, 12)}`;
+
+  /**
+   * Whether a device that isn't a kiosk may check people in. THE one place that decides it.
+   * All of these must hold:
+   *  - staff turned "phones can check in" on (off by default);
+   *  - the box says the device is at the venue: on its own network ("local") or its Wi-Fi
+   *    through the tunnel ("venue-ip"), by bg.onSiteVia (SDK 0.24.0). A whitelisted address
+   *    doesn't count (staff whitelist homes and sister venues), nor anyone let in from
+   *    elsewhere by open mode or a staff sign-in. Never true off a box;
+   *  - with "only during opening hours" on, the venue is open by the box's hours. Hours the box
+   *    doesn't know (not set, or an older box) don't close anything.
+   */
+  function atVenue(req: Request): boolean {
+    if (bg.onSite(req) !== true) return false;
+    const via = bg.onSiteVia(req);
+    // A box before 0.35.0 doesn't say how; its word that the device is there is taken.
+    return via === undefined || via === "local" || via === "venue-ip";
+  }
+
+  async function phoneState(req: Request): Promise<KioskState["phone"]> {
+    if (!settings.phoneCheckIn) return { allowed: false, reason: "off" };
+    if (!atVenue(req)) return { allowed: false, reason: "off-site" };
+    if (settings.hoursOnly && (await venueOpen(bg, now())).open === false) return { allowed: false, reason: "closed" };
+    return { allowed: true };
+  }
+
+  /** Who may check someone in from this request: a kiosk, or an allowed phone. */
+  async function station(req: Request): Promise<KioskRef | KioskState["phone"] & { allowed: false }> {
+    const k = isKiosk(req);
+    if (k) return k;
+    const p = await phoneState(req);
+    return p.allowed ? { id: phoneId(req), name: "Phone", boxScreen: false, phone: true } : p;
   }
 
   /** The cookie's Path: the prefix the browser sees (the gateway strips it before us). */
@@ -281,7 +327,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       if (own && req.query.renew === "1") res.append("Set-Cookie", kioskCookie(req, kiosks.cookieFor(own), KIOSK_COOKIE_MAX_AGE_S));
       else if (!own && had) res.append("Set-Cookie", kioskCookie(req, "", 0));
       await refreshCountry();
-      const body: KioskState = { kiosk: k ? { name: k.name, boxScreen: k.boxScreen } : null, gameName: await displayName(), country: effective().country, build };
+      const body: KioskState = { kiosk: k ? { name: k.name, boxScreen: k.boxScreen } : null, phone: await phoneState(req), gameName: await displayName(), country: effective().country, build };
       res.json(body);
     }),
   );
@@ -307,6 +353,9 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   );
 
   const NOT_KIOSK: CheckInResponse = { ok: false, code: "not-kiosk", error: "This screen isn't set up as a check-in kiosk." };
+  const CLOSED: CheckInResponse = { ok: false, code: "closed", error: "Check-in is open during our opening hours." };
+  const refused = (s: { reason: string }) => (s.reason === "closed" ? CLOSED : NOT_KIOSK);
+  const SLOW_PHONE: CheckInResponse = { ok: false, code: "slow-down", error: "That's enough check-ins from this phone for now. Please see a member of staff." };
   const REFUSALS: Record<CheckInRefusal, [status: number, error: string]> = {
     invalid: [400, "That doesn't look like a phone number. Check it and try again."],
     "pin-needed": [401, "Enter your PIN."],
@@ -319,9 +368,14 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   kiosk.post(
     "/checkin",
     safe(async (req, res) => {
-      const k = isKiosk(req);
-      if (!k) return void res.status(403).json(NOT_KIOSK);
-      if (!limiter.take(`checkin:${k.id}`, CHECKINS_PER_MINUTE, MINUTE)) {
+      const k = await station(req);
+      if ("allowed" in k) return void res.status(403).json(refused(k));
+      if (k.phone) {
+        // Anyone in the room has a phone: a typed number tells a name, so a phone gets few goes.
+        if (limiter.count(`phone-ok:${k.id}`, PHONE_CHECKINS_WINDOW) >= PHONE_CHECKINS || !limiter.take(`phone:${k.id}`, PHONE_TRIES, PHONE_TRIES_WINDOW)) {
+          return void res.status(429).json(SLOW_PHONE);
+        }
+      } else if (!limiter.take(`checkin:${k.id}`, CHECKINS_PER_MINUTE, MINUTE)) {
         const body: CheckInResponse = { ok: false, code: "slow-down", error: "One moment, then try again." };
         return void res.status(429).json(body);
       }
@@ -342,8 +396,9 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
         const body: CheckInResponse = { ok: false, code: r.reason, error };
         return void res.status(status).json(body);
       }
+      if (k.phone) limiter.record(`phone-ok:${k.id}`);
       if (r.result === "welcome") {
-        if (!k.boxScreen) void kiosks.used(k.id).catch(() => undefined);
+        if (!k.boxScreen && !k.phone) void kiosks.used(k.id).catch(() => undefined);
         log.info("checkin", "checked in", { memberId: r.member.id, visit: r.visit, firstVisit: r.firstVisit, kioskId: k.id });
       }
       const onBox = (await members.where().catch(() => "local")) === "box";
@@ -368,8 +423,8 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     kiosk.post(
       path,
       safe(async (req, res) => {
-        const k = isKiosk(req);
-        if (!k) return void res.status(403).json(NOT_KIOSK);
+        const k = await station(req);
+        if ("allowed" in k) return void res.status(403).json(refused(k));
         const r = await run(k, (req.body ?? {}) as Record<string, unknown>);
         if (!r.ok) return void res.status(r.status).json({ ok: false, error: r.error });
         res.json(r);
@@ -382,7 +437,8 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     if (r.ok) log.info("checkin", "PIN set", { kioskId: k.id });
     return r;
   });
-  extra("/link", (k, body) => service.phoneLink(body.token, k.id));
+  // A kiosk shows the link as a QR; a phone opens it itself and comes back to the app's page.
+  extra("/link", (k, body) => service.phoneLink(body.token, k.id, k.phone ? "/?linked=1" : undefined));
   extra("/done", async (k, body) => {
     service.finish(body.token, k.id);
     return { ok: true };
@@ -534,6 +590,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
         members: where,
         membersProblem,
         countryFromVenue: followsVenue(),
+        venueHours: (await venueOpen(bg, now())).hours,
       };
       res.set("Cache-Control", "no-store");
       res.json(body);

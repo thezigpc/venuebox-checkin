@@ -10,10 +10,16 @@ means it's built for a box). It also runs standalone for development.
    to the kiosk. The only responses that carry a full one are the staff's `reveal` (one member,
    logged) and the owner's export (behind a confirm). Tests check the staff lists, the events
    and the calls to core for leaks.
-2. **Only kiosks check people in.** Everything under `/api/kiosk` except `me` and `claim` needs
-   a kiosk. `isKiosk(req)` in `server/src/app.ts` is the one place that decides: a screen
-   plugged into the box (`bg.screen(req)`), or a screen with our signed cookie. Being staff or
-   being on the venue's Wi-Fi is not enough, and staff can't check someone in from the staff page.
+2. **Only kiosks check people in, and phones at the venue when staff allow it.** Everything
+   under `/api/kiosk` except `me` and `claim` needs one of them; `station(req)` in
+   `server/src/app.ts` is the one place that decides.
+   - A kiosk (`isKiosk`): a screen plugged into the box (`bg.screen(req)`), or a screen with our
+     signed cookie.
+   - A phone (`phoneState`): only with "Phones can check in" on (off by default), only when the
+     box says it's on the venue's own network or Wi-Fi (`bg.onSiteVia`: "local" or "venue-ip",
+     never "whitelist"), and with "only during opening hours" on, only while the box's hours say
+     open. Each phone gets a few check-ins a day.
+   - Being staff is never enough, and staff can't check someone in from the staff page.
 3. **A member's PIN is the box's to check.** A member with one gets nothing from the kiosk (not
    their name, not "already checked in") until it's right. Never fall back to the local file
    once members have moved to the box (`VenueMemberStore`).
@@ -25,7 +31,7 @@ means it's built for a box). It also runs standalone for development.
   session (ListAgents; its name starts with "GameBroker") as "SDK requests".
 - Pattern source: `C:\CodeProjects\VenueboxPhotoWall` (read only).
 - Members on the platform: `C:\CodeProjects\GameBroker\docs\MEMBERS.md`.
-- Vendored: `vendor/bargames-sdk-0.23.0.tgz`, `vendor/bargames-gamekit-0.10.6.tgz`. New versions
+- Vendored: `vendor/bargames-sdk-0.24.0.tgz`, `vendor/bargames-gamekit-0.10.6.tgz`. New versions
   arrive under new file names; never overwrite a tarball (the lockfile pins its hash).
 
 ## Layout
@@ -33,15 +39,16 @@ npm workspaces, TypeScript, Express 4, React 18 + Vite 5, Node 22, tests with `n
 - `shared/`: phone parsing/formatting/masking (`phone.ts`, libphonenumber-js), first names,
   settings and their limits, the 4 AM day start, API types.
 - `server/`:
-  - `app.ts`: routes, `isKiosk`, the cookie, CSV export, retention sweep.
+  - `app.ts`: routes, `station`/`isKiosk`/`phoneState`, the cookie, CSV export, retention sweep.
   - `members.ts`: `MemberStore` (the interface). **All member storage goes through it.**
     `CoreMemberStore` is the box's members (`bg.members`), `JsonMemberStore` the app's own file,
     and `VenueMemberStore` picks between them and moves the file's members to the box once.
   - `visits.ts`: the visit log (append-only file). `kiosks.ts`: invites, the signed cookie.
   - `checkin.ts`: the rules (repeat window, PINs, the per-check-in token for the name, a first
     PIN and the phone link). `hooks.ts`: `CheckInHooks`.
-  - `bargames.ts`: the event name, venue name, time zone and country.
-- `client/`: `/kiosk` KioskPage, `/admin` AdminPage (behind `StaffGate`), `/` HomePage.
+  - `bargames.ts`: the event name, venue name, time zone, country and opening hours.
+- `client/`: `/kiosk` KioskPage, `/admin` AdminPage (behind `StaffGate`), `/` KioskPage with
+  `phone` (a patron's own phone; HomePage when it may not check in).
 
 ## Seams for later (search for `SEAM`)
 - `CheckInHooks.onCheckIn(member, visit)` → rewards (`bg.members.award`), SMS. Not a POS: a

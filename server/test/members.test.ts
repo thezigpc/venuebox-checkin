@@ -307,3 +307,128 @@ describe("moving the members this app kept to the box", () => {
     }
   });
 });
+
+describe("a patron's own phone", () => {
+  /** What the gateway adds for a phone on the venue's internet. */
+  const AT_VENUE = { "x-bargames-via": "1", "x-bargames-on-site": "1", "x-bargames-access": "venue-ip", "x-bargames-client-ip": "192.168.30.77" };
+  let core: FakeCore;
+  let t: TestApp;
+  let token: string;
+  const phone = (headers: Record<string, string> = AT_VENUE): Screen => {
+    const s = t.screen();
+    s.headers = headers;
+    return s;
+  };
+  const me = async (s: Screen) => (await json<KioskState>(s.get("/api/kiosk/me", s.headers))).phone;
+  const turnOn = async (on: boolean) => assert.equal((await t.send("PUT", "/api/admin/settings", { phoneCheckIn: on }, token)).status, 200);
+
+  before(async () => {
+    core = await fakeCore({ members: true });
+    t = await startApp({ coreUrl: core.url, token: TOKEN });
+    token = await staffToken(t);
+  });
+  after(async () => {
+    await t.stop();
+    await core.close();
+  });
+
+  test("can't check in until staff turn it on", async () => {
+    const p = phone();
+    assert.deepEqual(await me(p), { allowed: false, reason: "off" });
+    const r = await p.checkIn(SAM);
+    assert.deepEqual([r.status, (await json<No>(r)).code], [403, "not-kiosk"]);
+    assert.equal(core.book.count(), 0);
+  });
+
+  test("checks in at the venue once it's on, and is no kiosk", async () => {
+    await turnOn(true);
+    const p = phone();
+    assert.deepEqual(await me(p), { allowed: true });
+    assert.equal((await json<KioskState>(p.get("/api/kiosk/me", p.headers))).kiosk, null);
+    const r = await json<Ok>(p.checkIn(SAM));
+    assert.deepEqual([r.result, r.firstVisit, r.askName, r.canLinkPhone], ["welcome", true, true, true]);
+    assert.equal((await p.post("/api/kiosk/name", { token: r.token, firstName: "Sam" }, p.headers)).status, 200);
+    // The link comes back to the app's own page, for the phone to open itself.
+    const link = await json<{ url: string }>(p.post("/api/kiosk/link", { token: r.token }, p.headers));
+    assert.match(link.url, /one-time-/);
+    assert.match(link.url, /next=%2F%3Flinked%3D1/);
+    // Another phone can't use this one's check-in.
+    const other = phone({ ...AT_VENUE, "x-bargames-client-ip": "192.168.30.78" });
+    assert.equal((await other.post("/api/kiosk/pin", { token: r.token, pin: "2468" }, other.headers)).status, 410);
+  });
+
+  test("away from the venue, staff or not, and off a box: no", async () => {
+    // A whitelisted address is "on site" to the box, but may be someone's home.
+    for (const headers of [{ ...AT_VENUE, "x-bargames-access": "whitelist" }, { "x-bargames-via": "1", "x-bargames-on-site": "0" }, { ...STAFF, "x-bargames-on-site": "0" }, { "x-bargames-on-site": "1" }, {}]) {
+      const p = phone(headers);
+      assert.deepEqual(await me(p), { allowed: false, reason: "off-site" });
+      assert.equal((await p.checkIn("8285550190")).status, 403);
+    }
+    const alone = await startApp();
+    try {
+      await alone.send("PUT", "/api/admin/settings", { phoneCheckIn: true }, await alone.login());
+      assert.equal((await alone.screen().checkIn("8285550190")).status, 403);
+    } finally {
+      await alone.stop();
+    }
+  });
+
+  test("the venue's own network counts as at the venue too", async () => {
+    const p = phone({ ...AT_VENUE, "x-bargames-access": "local", "x-bargames-client-ip": "192.168.30.79" });
+    assert.deepEqual(await me(p), { allowed: true });
+  });
+
+  test("with opening hours on: closed outside them, any time while the venue hasn't set them", async () => {
+    // 8 PM in New York on a Thursday.
+    const p = phone({ ...AT_VENUE, "x-bargames-client-ip": "192.168.30.83" });
+    assert.equal((await t.send("PUT", "/api/admin/settings", { hoursOnly: true }, token)).status, 200);
+    try {
+      core.hours = undefined;
+      
+      assert.deepEqual(await me(p), { allowed: true });
+      assert.equal((await json<AdminState>(t.get("/api/admin/state", token))).venueHours, "unset");
+
+      core.hours = { open: "21:00", close: "02:00" };
+      
+      assert.deepEqual(await me(p), { allowed: false, reason: "closed" });
+      const shut = await p.checkIn("8285550191");
+      assert.deepEqual([shut.status, (await json<No>(shut)).code], [403, "closed"]);
+      assert.equal((await json<AdminState>(t.get("/api/admin/state", token))).venueHours, "set");
+      // Kiosks don't keep hours.
+      assert.equal((await boxScreen(t).checkIn("8285550191")).status, 200);
+
+      core.hours = { open: "17:00", close: "02:00" };
+      
+      assert.equal((await p.checkIn("8285550192")).status, 200);
+    } finally {
+      core.hours = undefined;
+      
+      await t.send("PUT", "/api/admin/settings", { hoursOnly: false }, token);
+    }
+  });
+
+  test("a member's PIN is asked for on a phone too", async () => {
+    await core.book.setPin(core.book.findByPhone("+18285550142")!.id, await hashPin("2468"));
+    const p = phone({ ...AT_VENUE, "x-bargames-client-ip": "192.168.30.80" });
+    const asked = await p.checkIn(SAM);
+    assert.deepEqual([asked.status, JSON.stringify(await asked.json()).includes("Sam")], [401, false]);
+    assert.equal((await json<Ok>(p.checkIn(SAM, "2468"))).firstName, "Sam");
+  });
+
+  test("one phone checks in a handful of people, not the whole room", async () => {
+    const p = phone({ ...AT_VENUE, "x-bargames-client-ip": "192.168.30.81" });
+    for (let i = 0; i < 5; i++) assert.equal((await p.checkIn(`82855502${10 + i}`)).status, 200);
+    const sixth = await p.checkIn("8285550299");
+    assert.deepEqual([sixth.status, (await json<No>(sixth)).code], [429, "slow-down"]);
+    assert.equal(core.book.findByPhone("+18285550299"), undefined);
+    // Another phone, and the kiosk, are not held back by it.
+    assert.equal((await phone({ ...AT_VENUE, "x-bargames-client-ip": "192.168.30.82" }).checkIn("8285550299")).status, 200);
+    assert.equal((await boxScreen(t).checkIn("8285550298")).status, 200);
+  });
+
+  test("turning it off stops phones; kiosks carry on", async () => {
+    await turnOn(false);
+    assert.equal((await phone({ ...AT_VENUE, "x-bargames-client-ip": "192.168.30.90" }).checkIn("8285550297")).status, 403);
+    assert.equal((await boxScreen(t).checkIn("8285550297")).status, 200);
+  });
+});

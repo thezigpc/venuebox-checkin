@@ -145,10 +145,10 @@ export class CheckInService {
   }
 
   /** A one-time link (as a QR) that makes the patron's phone this member's, in every app. */
-  async phoneLink(token: unknown, kioskId: string): Promise<Extra<{ url: string }>> {
+  async phoneLink(token: unknown, kioskId: string, next?: string): Promise<Extra<{ url: string }>> {
     const entry = this.entry(token, kioskId);
     if (!entry) return TOO_LATE;
-    const url = await this.d.members.linkUrl(entry.memberId).catch(() => undefined);
+    const url = await this.d.members.linkUrl(entry.memberId, next).catch(() => undefined);
     if (!url) return { ok: false, error: "Linking a phone isn't available right now.", status: 503 } as const;
     return { ok: true, url } as const;
   }

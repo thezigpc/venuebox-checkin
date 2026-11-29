@@ -10,6 +10,12 @@ export interface PublicConfig {
 /** What a screen learns about itself. `kiosk` is null on a screen that isn't set up. */
 export interface KioskState {
   kiosk: { name: string; /** One of the box's own screens: trusted with no setup code. */ boxScreen: boolean } | null;
+  /**
+   * Whether this device may check people in without being a kiosk: a phone at the venue, when
+   * staff turned that on. "off": not turned on. "off-site": not on the venue's internet (or
+   * not on a box). "closed": outside the venue's hours.
+   */
+  phone: { allowed: true } | { allowed: false; reason: "off" | "off-site" | "closed" };
   gameName: string;
   country: string;
   /** The client build the server is serving: a kiosk left on for weeks reloads when it changes. */
@@ -31,13 +37,13 @@ export type CheckInResponse =
       askName: boolean;
       /** The member has no PIN and the box keeps PINs: offer to set one. */
       canSetPin: boolean;
-      /** The box can link the patron's phone to them (a QR to scan). */
+      /** The box can link the patron's phone to them (a QR to scan; on their own phone, a link to open). */
       canLinkPhone: boolean;
     }
   | {
       ok: false;
       /** "pin-needed": ask for the member's PIN and send the number again with it. */
-      code?: "invalid" | "not-kiosk" | "slow-down" | "pin-needed" | "pin-wrong" | "pin-locked" | "blocked" | "unavailable";
+      code?: "invalid" | "not-kiosk" | "slow-down" | "pin-needed" | "pin-wrong" | "pin-locked" | "blocked" | "unavailable" | "closed";
       error: string;
     };
 
@@ -123,4 +129,6 @@ export interface AdminState {
   membersProblem: string | null;
   /** The venue's country from the box, when the country setting follows it. */
   countryFromVenue: boolean;
+  /** The venue's opening hours in the box admin: set, not set yet, or a box too old to have them. */
+  venueHours: "set" | "unset" | "unsupported";
 }

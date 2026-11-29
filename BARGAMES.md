@@ -1,8 +1,18 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.23.0, game kit 0.10.6 (0.2.1).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.3.0).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
+
+**0.3.0 (2026-11-29).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
+- Two staff settings, both off by default: "Phones can check in" and "Phones only during
+  opening hours". See "Who can check people in" below.
+- At the venue means `bg.onSiteVia(req)` is "local" or "venue-ip"; a whitelisted address doesn't
+  count. Opening hours are the box's business hours (`bg.venueOpen`, special dates included);
+  kiosks ignore them, and hours the box doesn't know close nothing.
+- The app doesn't declare `"openHoursOnly"`: the kiosk and the staff page work at all hours.
+- `/` is now the check-in page for an allowed phone (HomePage otherwise). On a phone the link
+  opens itself and comes back (`linkUrl(id, { next: "/?linked=1" })`).
 
 **0.2.1 (published 2026-11-29, not installed on a box yet).** SDK 0.23.0 (box 0.34.0):
 - `bg.members.access().box` tells a box that isn't answering from a venue that said no. When
@@ -40,7 +50,7 @@ box's screens, the box's members, staff sign-in through the box and the box's ad
 
 ## `npx bargames check` (mock box `--base /checkin`, server on spare port 3116)
 ```
-checkin@0.2.0 · level 2 · http://127.0.0.1:3116
+checkin@0.3.0 · level 2 · http://127.0.0.1:3116
 ✓ health /health → 200
 ✓ /__bargames/venue.json returns the box's branding ("Check-in (mock)")
 ✓ /__bargames/theme.css served
@@ -66,8 +76,10 @@ it for digits of the number and for the name.
 The constant is `CHECKED_IN_EVENT` in `server/src/bargames.ts`. POS connectors don't use this
 event: they hear `visit` on their own stream from core, which `bg.members.recordVisit` causes.
 
-## Only kiosks can check people in
-`isKiosk(req)` in `server/src/app.ts` is the one place that decides. There are two ways to be one.
+## Who can check people in
+`station(req)` in `server/src/app.ts` is the one place that decides: a kiosk (`isKiosk`), or,
+when staff allow it, a patron's phone at the venue (`phoneState`). There are two ways to be a
+kiosk.
 
 **1. A screen plugged into the box** (`bg.screen(req)`, box 0.31.0). The box's own browser
 carries a cookie only the gateway can read; the gateway sends `x-bargames-screen`. Nothing to
@@ -98,6 +110,24 @@ hand (`server/src/kiosks.ts`).
 
 `"onSite": true` is a second fence in front of both: away from the venue the gateway answers
 403 before the app hears anything.
+
+**Phones** (0.3.0; settings "Phones can check in" and "Phones only during opening hours", both
+off by default). `/` is the same check-in page as `/kiosk`, with `phone` set. A phone that
+isn't a kiosk may check in when all of these hold:
+- staff turned "Phones can check in" on;
+- `bg.onSiteVia(req)` (SDK 0.24.0) is "local" (the venue's network) or "venue-ip" (its Wi-Fi
+  through the tunnel). "whitelist" doesn't count: staff whitelist addresses such as a home or a
+  sister venue, and that person isn't at the bar. On a box before 0.35.0 it's `bg.onSite(req)`.
+  Off a box, never;
+- with "only during opening hours" on, `bg.venueOpen(ctx)` says open. Hours the box doesn't
+  know (not set, older box) don't close anything, and the staff page says so.
+
+A phone is told apart from another by a salted hash of its address on the venue's network (the
+address isn't kept or logged). Each phone gets 12 tries per 10 minutes and 5 check-ins per 12
+hours, because a number typed on a phone tells the phone that member's first name; the kiosk's
+own limits are unchanged. On a phone the welcome stays until Done, and "Remember this phone"
+opens `bg.members.linkUrl(id, { next: "/?linked=1" })` itself instead of showing a QR. A PIN
+is asked for exactly as on a kiosk.
 
 ## Members
 All member storage is behind `MemberStore` (`server/src/members.ts`). `VenueMemberStore` picks:
@@ -206,6 +236,12 @@ strips `basePath()` before it picks the page. The kiosk link staff copy is built
 page's own address, prefix included.
 
 ## Checked by hand on the mock box (`--base /checkin`, headless Chrome)
+- **0.3.0, phones** (`/__bargames/dev/off-site?via=…`, `/__bargames/dev/hours?state=…`): with
+  both switches on, a phone on "venue-ip" or "local" gets the keypad and checks in; "whitelist"
+  and away are refused (staff away too); hours "none" allows it and the staff page says the hours
+  aren't set; "closed" shows "Check-in on your phone is open during our opening hours" and the
+  check-in answers 403 `closed`; "open" allows it again. At 390×844: keypad, welcome (stays
+  until Done), "Remember this phone" opens the link and comes back to the keypad; no overflow.
 1. `/kiosk` on a fresh browser: "This screen isn't set up as a check-in kiosk", in the mock theme.
 2. `/__bargames/staff?next=/checkin/admin`: signed in by the box. Added a kiosk: link, QR and code.
 3. Typed the code on the kiosk screen: the keypad appeared. `document.cookie` was empty (HttpOnly).
@@ -232,7 +268,7 @@ Two bugs found this way and fixed: the staff page closed a new kiosk's link stra
 with the on-screen keyboard open the Done button moved as the keyboard closed mid-tap (the
 first-name step is now pinned to the top).
 
-## Tests (`npm test`: 80 pass)
+## Tests (`npm test`: 88 pass)
 - **Shared:** parsing by country, formatting as typed, masking, first names, settings limits,
   the 4 AM day start.
 - **Check-in:** first visit and name step, the repeat window (and the setting), invalid

@@ -12,6 +12,10 @@ export interface Settings {
   country: string;
   /** Visits are deleted this many days after they happened. */
   retentionDays: number;
+  /** A phone at the venue (on its internet) may check in from the app's own page: no kiosk needed. Box only. */
+  phoneCheckIn: boolean;
+  /** Phones may check in only while the venue is open (its hours are the box's, under Venue). */
+  hoursOnly: boolean;
 }
 
 export const DEFAULT_NAME = "Check-in";
@@ -21,7 +25,11 @@ export const DEFAULT_SETTINGS: Settings = {
   repeatWindowHours: 4,
   country: DEFAULT_COUNTRY,
   retentionDays: 365,
+  phoneCheckIn: false,
+  hoursOnly: false,
 };
+
+const SWITCHES = ["phoneCheckIn", "hoursOnly"] as const satisfies readonly (keyof Settings)[];
 
 export const LIMITS = {
   repeatWindowHours: [1, 24],
@@ -48,6 +56,11 @@ export function mergeSettings(current: Settings, patch: unknown): SettingsResult
     const [min, max] = LIMITS[key];
     if (!Number.isInteger(v) || v < min || v > max) return { ok: false, error: `${LABELS[key]}: a whole number from ${min} to ${max}.` };
     next[key] = v;
+  }
+  for (const key of SWITCHES) {
+    if (p[key] === undefined) continue;
+    if (typeof p[key] !== "boolean") return { ok: false, error: "That switch is on or off." };
+    next[key] = p[key];
   }
   if (p.country !== undefined) {
     if (!isCountry(p.country)) return { ok: false, error: "Choose a country from the list." };

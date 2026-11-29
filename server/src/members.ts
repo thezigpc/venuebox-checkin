@@ -75,8 +75,8 @@ export interface MemberStore {
   setPin(id: string, pin: string): Promise<void>;
   /** Staff clear a forgotten PIN. */
   clearPin(id: string): Promise<void>;
-  /** A one-time link that makes the phone that opens it this member's; undefined off a box. */
-  linkUrl(id: string): Promise<string | undefined>;
+  /** A one-time link that makes the phone that opens it this member's; undefined off a box. `next`: the path in this app to land on. */
+  linkUrl(id: string, next?: string): Promise<string | undefined>;
   /** Most recently seen first. An empty query lists everyone. */
   search(query: MemberQuery, limit: number): Promise<{ total: number; members: Member[] }>;
   remove(id: string): Promise<boolean>;
@@ -370,8 +370,8 @@ export class CoreMemberStore implements MemberStore {
     return this.api.clearPin(id, { override: true });
   }
 
-  async linkUrl(id: string): Promise<string | undefined> {
-    return (await this.api.linkUrl(id)).url;
+  async linkUrl(id: string, next?: string): Promise<string | undefined> {
+    return (await this.api.linkUrl(id, next ? { next } : undefined)).url;
   }
 
   async search(query: MemberQuery, limit: number): Promise<{ total: number; members: Member[] }> {
@@ -531,8 +531,8 @@ export class VenueMemberStore implements MemberStore {
   async clearPin(id: string) {
     return (await this.pick()).clearPin(id);
   }
-  async linkUrl(id: string) {
-    return (await this.pick()).linkUrl(id);
+  async linkUrl(id: string, next?: string) {
+    return (await this.pick()).linkUrl(id, next);
   }
   async search(query: MemberQuery, limit: number) {
     return (await this.pick()).search(query, limit);

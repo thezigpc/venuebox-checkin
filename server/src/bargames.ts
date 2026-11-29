@@ -4,14 +4,15 @@
 // guaranteed by the SDK. An app has no rooms; what the box gets from check-in is one event
 // per new visit, so Tonight and Home Assistant can count arrivals.
 
+import { venueOpen as openAt } from "@bargames/sdk";
 import { createBarGames, type BarGames } from "@bargames/sdk/server";
 import { log } from "@bargames/gamekit/server";
 
 /** Sent on every new visit with { visit, firstVisit }: never a phone number or a name. A standard event since SDK 0.20.0. */
 export const CHECKED_IN_EVENT = "checked_in";
 
-export function makeBarGames(opts: { coreUrl?: string; token?: string; defaultName: string }): BarGames {
-  const bg = createBarGames({ gameId: "checkin", defaultName: opts.defaultName, coreUrl: opts.coreUrl, token: opts.token });
+export function makeBarGames(opts: { coreUrl?: string; token?: string; defaultName: string; venueTtlMs?: number }): BarGames {
+  const bg = createBarGames({ gameId: "checkin", defaultName: opts.defaultName, coreUrl: opts.coreUrl, token: opts.token, venueTtlMs: opts.venueTtlMs });
   bg.setStatusProvider(() => ({ rooms: [] }));
   return bg;
 }
@@ -34,6 +35,23 @@ export async function venueTimeZone(bg: BarGames): Promise<string | undefined> {
     return (await bg.venue()).venue.timezone || undefined;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Whether the venue is open at `at`, by the business hours kept in the box admin under Venue
+ * (SDK 0.24.0, box 0.35.0; special dates and "tonight: close later" included).
+ * `open` is undefined when nobody can say: off a box, a box too old, hours or time zone not
+ * set, or the box not answering. Then nothing is closed.
+ */
+export async function venueOpen(bg: BarGames, at: number): Promise<{ hours: "set" | "unset" | "unsupported"; open?: boolean }> {
+  if (!bg.connected) return { hours: "unsupported" };
+  try {
+    const s = openAt((await bg.venue()).venue, at);
+    if (s.known) return { hours: "set", open: s.open };
+    return { hours: s.why === "not-set" || s.why === "no-timezone" ? "unset" : "unsupported" };
+  } catch {
+    return { hours: "unsupported" };
   }
 }
 

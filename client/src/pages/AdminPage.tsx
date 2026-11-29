@@ -354,7 +354,7 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
     <section className="card">
       <h2>Kiosks</h2>
       <p className="muted small">
-        Only a kiosk can check people in. A touch screen plugged into the box is one already: put Check-in on it in the box admin (Screens), with nothing to set up here. Any other screen (an iPad, a PC at
+        Only a kiosk can check people in, unless you turn on “Phones can check in” under Settings. A touch screen plugged into the box is one already: put Check-in on it in the box admin (Screens), with nothing to set up here. Any other screen (an iPad, a PC at
         the counter) is added below. Opening the kiosk page anywhere else does nothing.
       </p>
       {list && list.kiosks.length === 0 && !invite && <p className="muted">No other screens yet.</p>}
@@ -404,12 +404,14 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
   // Number fields are text while typing (kit 0.10.4: type="text" inputMode="numeric"), so a
   // field can be emptied and retyped; the server checks the ranges on save.
   const [numbers, setNumbers] = useState<Record<NumberKey, string>>(() => Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, String(state.settings[f.key])])) as Record<NumberKey, string>);
+  const [phoneCheckIn, setPhoneCheckIn] = useState(state.settings.phoneCheckIn);
+  const [hoursOnly, setHoursOnly] = useState(state.settings.hoursOnly);
   const [saving, setSaving] = useState(false);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const patch = { name, country, ...Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, numbers[f.key] === "" ? NaN : Number(numbers[f.key])])) };
+    const patch = { name, country, phoneCheckIn, hoursOnly, ...Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, numbers[f.key] === "" ? NaN : Number(numbers[f.key])])) };
     const r = await ctx.run(() => api.saveSettings(patch));
     setSaving(false);
     if (!r) return;
@@ -449,6 +451,26 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
           </span>
         </label>
       ))}
+      <label className="switch">
+        <input type="checkbox" checked={phoneCheckIn} onChange={(e) => setPhoneCheckIn(e.target.checked)} />
+        <span>Phones can check in</span>
+        <span className="muted small">
+          A patron on the venue's internet opens Check-in on their own phone and checks in there, so you don't need a kiosk. A phone on mobile data, or anywhere else, can't. Each phone gets only a few
+          check-ins a day.{!onBox && " This needs a Bar Games box: on its own, the app can't tell who is at the venue."}
+        </span>
+      </label>
+      <label className="switch">
+        <input type="checkbox" checked={hoursOnly} disabled={!phoneCheckIn} onChange={(e) => setHoursOnly(e.target.checked)} />
+        <span>Phones only during opening hours</span>
+        <span className="muted small">
+          Outside the venue's opening hours a phone can't check in. Kiosks always can.{" "}
+          {state.venueHours === "set"
+            ? "The hours are the venue's business hours in the box admin under Venue, special dates included."
+            : state.venueHours === "unset"
+              ? "The venue's business hours (or its time zone) aren't set yet: set them in the box admin under Venue. Until then phones can check in at any time."
+              : "This needs box 0.35.0 or newer, which keeps the venue's business hours. Until then phones can check in at any time."}
+        </span>
+      </label>
       <button className="primary" disabled={saving}>
         {saving ? "Saving…" : "Save"}
       </button>

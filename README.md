@@ -23,7 +23,12 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
   until it's right. Five wrong tries lock it for 15 minutes. Staff can clear a forgotten PIN.
 - **Link my phone** (on a box): the welcome offers a QR code. The phone that scans it becomes
   that member's, and every game and app on the box knows them from then on.
-- **Only kiosks can check people in.**
+- **Phones can check in** (on a box, if staff turn it on): a patron on the venue's internet
+  opens Check-in on their own phone and checks in there, so a venue doesn't need a kiosk. A
+  phone on mobile data or away from the venue can't, and each phone gets 5 check-ins per 12
+  hours. A second switch allows it only while the venue is open, by the opening hours set in
+  the box admin under Venue (box 0.35.0). Kiosks can always check in.
+- **Otherwise only kiosks can check people in.**
   - A touch screen plugged into the box is a kiosk already. Put Check-in on it in the box
     admin; there's nothing to set up.
   - Any other screen (an iPad, a PC at the counter) is added by staff: "Add a kiosk" on the
@@ -33,7 +38,8 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
   - On a box the app is only for people at the venue: away from it, the box refuses the page.
 - **Staff page** (`/admin`): today's check-ins with the count, members (search by the last 4
   digits or a name), kiosks (add, rename, revoke) and settings (how long before the same
-  number counts as a new visit, the country, how long visits are kept).
+  number counts as a new visit, the country, how long visits are kept, phone check-in and
+  opening hours).
 - **Privacy:** numbers are stored in E.164 and shown masked (`(•••) •••-0142`). Staff reveal
   one member's number on purpose. Numbers and emails are never logged and never sent in an
   event. Staff can delete a member with their visits, and the owner can export members as a

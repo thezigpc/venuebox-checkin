@@ -24,6 +24,8 @@ export interface FakeCore {
   down: boolean;
   /** False plays a box before 0.34.0: no "several members at once". */
   many: boolean;
+  /** The venue's business hours, the same every day (box 0.35.0); undefined: not set. */
+  hours?: { open: string; close: string };
   /** Every members call the app made: "POST /internal/members/find". */
   calls: string[];
   close(): Promise<void>;
@@ -99,7 +101,7 @@ export async function fakeCore(opts: { members?: boolean; manage?: boolean; coun
       wrong.delete(m.id);
       return [200, { ok: true }];
     }
-    if (one[2] === "link" && method === "POST") return [200, { url: `https://play.testbar.example/__bargames/member?t=one-time-${m.id}`, expiresAt: new Date(now() + 600_000).toISOString() }];
+    if (one[2] === "link" && method === "POST") return [200, { url: `https://play.testbar.example/__bargames/member?t=one-time-${m.id}${body.next ? `&next=${encodeURIComponent(String(body.next))}` : ""}`, expiresAt: new Date(now() + 600_000).toISOString() }];
     return [404, { error: "not found" }];
   }
 
@@ -123,7 +125,15 @@ export async function fakeCore(opts: { members?: boolean; manage?: boolean; coun
         return void res.end(
           JSON.stringify({
             protocol: 1,
-            venue: { name: "Test Bar", theme, playUrl: "https://play.testbar.example", timezone: "America/New_York", ...(opts.country ? { country: opts.country } : {}) },
+            venue: {
+              name: "Test Bar",
+              theme,
+              playUrl: "https://play.testbar.example",
+              timezone: "America/New_York",
+              hoursSupported: true,
+              ...(core.hours ? { hours: Object.fromEntries(["sun", "mon", "tue", "wed", "thu", "fri", "sat"].map((d) => [d, core.hours])) } : {}),
+              ...(opts.country ? { country: opts.country } : {}),
+            },
             game: { id: "checkin", displayName: "Check-in at Test Bar", theme, publicUrl: "https://play.testbar.example/checkin" },
             standalone: false,
             generatedAt: new Date().toISOString(),
@@ -185,7 +195,7 @@ export async function startApp(
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), "checkin-test-"));
   // 8 PM in New York.
   const clock = { now: opts.now ?? Date.parse("2026-11-27T01:00:00Z") };
-  const bg = makeBarGames({ defaultName: opts.gameName || "Check-in", coreUrl: opts.coreUrl ?? "", token: opts.token ?? "" });
+  const bg = makeBarGames({ defaultName: opts.gameName || "Check-in", coreUrl: opts.coreUrl ?? "", token: opts.token ?? "", venueTtlMs: 0 });
   const checkin = await createApp({
     dataDir,
     bg,

@@ -12,13 +12,19 @@
 //
 // On a box that keeps the members, a member may have a PIN (asked for after the number), and
 // the welcome offers two things: set a PIN, and link their phone (a QR to scan).
+//
+// The same page is "/" on a patron's own phone (`phone`): when staff turned phone check-in on
+// and the phone is at the venue, it gets the keypad too (see phoneState in server/src/app.ts).
+// There the welcome stays until they tap Done, and "link my phone" opens the link itself.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { BackToGames } from "@bargames/gamekit/client";
 import { isOnBox, markSharedScreen } from "@bargames/sdk/client";
 import { formatTyping, isPin, MAX_FIRST_NAME, MAX_PIN, MAX_TYPED_DIGITS, MIN_PIN, parsePhone, type CheckInResponse, type KioskState } from "@checkin/shared";
 import { ApiError, kioskApi } from "../api";
 import { Qr } from "../Qr";
 import { useVenue } from "../useVenue";
+import { HomePage } from "./HomePage";
 
 /** The number is cleared after this long with no taps. */
 const IDLE_MS = 30_000;
@@ -80,8 +86,9 @@ function Keypad({ onDigit, onDelete, onClear, disabled }: { onDigit: (d: string)
 }
 
 /** Keeps the screen on while the page shows (a kiosk must not go to sleep). */
-function useWakeLock() {
+function useWakeLock(on: boolean) {
   useEffect(() => {
+    if (!on) return;
     type Sentinel = { release(): Promise<void> };
     const nav = navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<Sentinel> } };
     let lock: Sentinel | undefined;
@@ -98,7 +105,7 @@ function useWakeLock() {
       document.removeEventListener("visibilitychange", wake);
       void lock?.release().catch(() => undefined);
     };
-  }, []);
+  }, [on]);
 }
 
 function greeting(w: Welcome): { title: string; line: string } {
@@ -108,8 +115,10 @@ function greeting(w: Welcome): { title: string; line: string } {
   return { title: `Welcome back${name}!`, line: `Visit ${w.visit}` };
 }
 
-export function KioskPage() {
+export function KioskPage({ phone = false }: { phone?: boolean }) {
   const venue = useVenue();
+  /** Back from the link that made this phone the member's. */
+  const [linked] = useState(() => phone && new URLSearchParams(location.search).get("linked") === "1");
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [state, setState] = useState<KioskState | null>(null);
   const [digits, setDigits] = useState("");
@@ -125,9 +134,12 @@ export function KioskPage() {
   digitsRef.current = digits;
   const build = useRef("");
 
-  useWakeLock();
+  useWakeLock(!phone);
   // A shared screen: the venue's announcement strip and other phone extras stay off it.
-  useEffect(() => markSharedScreen(), []);
+  useEffect(() => {
+    if (!phone) markSharedScreen();
+    else if (linked) history.replaceState(null, "", location.pathname);
+  }, [phone, linked]);
 
   const country = state?.country ?? "US";
   const valid = parsePhone(digits, country) !== null;
@@ -157,7 +169,7 @@ export function KioskPage() {
       // A new client build: pick it up while nobody is using the screen.
       if (build.current && build.current !== s.build && (idle || p.kind === "not-kiosk")) return location.reload();
       build.current ||= s.build;
-      if (!s.kiosk) {
+      if (phone ? !s.phone.allowed : !s.kiosk) {
         if (p.kind !== "not-kiosk" && p.kind !== "setup") setPhase({ kind: "not-kiosk" });
       } else if (p.kind === "loading" || p.kind === "offline" || p.kind === "not-kiosk" || p.kind === "setup") {
         setPhase({ kind: "keypad" });
@@ -166,7 +178,7 @@ export function KioskPage() {
       const p = phaseRef.current;
       if (p.kind === "loading") setPhase({ kind: "offline" });
     }
-  }, []);
+  }, [phone]);
 
   // On load: a one-time kiosk link (?setup=…) is swapped for the kiosk cookie, and the token
   // is taken out of the address bar and history.
@@ -174,7 +186,7 @@ export function KioskPage() {
     let live = true;
     void (async () => {
       const url = new URL(location.href);
-      const token = url.searchParams.get("setup");
+      const token = phone ? null : url.searchParams.get("setup");
       let message: string | undefined;
       if (token) {
         url.searchParams.delete("setup");
@@ -215,11 +227,12 @@ export function KioskPage() {
 
   // The welcome clears itself.
   useEffect(() => {
-    if (phase.kind !== "welcome") return;
+    // On their own phone there is no next person: it stays until they tap Done.
+    if (phase.kind !== "welcome" || phone) return;
     const offers = phase.welcome.canSetPin || phase.welcome.canLinkPhone;
     const t = setTimeout(reset, offers ? WELCOME_WITH_OFFERS_MS : WELCOME_MS);
     return () => clearTimeout(t);
-  }, [phase, reset]);
+  }, [phase, reset, phone]);
 
   const typeDigit = useCallback((d: string) => {
     setError("");
@@ -259,9 +272,10 @@ export function KioskPage() {
     setBusy(false);
     setPin("");
     if (!r.ok) {
-      if (r.code === "not-kiosk") {
+      if (r.code === "not-kiosk" || r.code === "closed") {
         setDigits("");
-        return setPhase({ kind: "not-kiosk" });
+        setPhase({ kind: "not-kiosk" });
+        return void refresh();
       }
       if (r.code === "pin-needed") {
         // The number leaves the screen; it's held only until the PIN is typed.
@@ -275,7 +289,7 @@ export function KioskPage() {
     setName("");
     const welcome: Welcome = { result: r.result, firstVisit: r.firstVisit, visit: r.visit, firstName: r.firstName, token: r.token, canSetPin: r.canSetPin, canLinkPhone: r.canLinkPhone };
     setPhase(r.askName ? { kind: "name", welcome } : { kind: "welcome", welcome });
-  }, []);
+  }, [refresh]);
 
   /** Choosing a PIN: the first time it's remembered, the second time it has to match. */
   const choosePin = useCallback(async () => {
@@ -309,13 +323,15 @@ export function KioskPage() {
     setBusy(true);
     try {
       const r = await kioskApi.link(p.welcome.token);
+      // Their own phone: no code to scan, it opens the link and comes straight back.
+      if (phone) return location.assign(r.url);
       setPhase({ kind: "link", welcome: p.welcome, url: r.url });
     } catch (err) {
       setPhase({ kind: "welcome", welcome: { ...p.welcome, canLinkPhone: false, note: err instanceof ApiError && err.status ? err.message : "Linking a phone isn't available right now." } });
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [phone]);
 
   const claimCode = useCallback(async () => {
     setBusy(true);
@@ -377,6 +393,11 @@ export function KioskPage() {
   );
 
   if (phase.kind === "loading") return <div className="kiosk k-center" />;
+
+  // A phone that may not check in here: where to check in instead.
+  if (phone && (phase.kind === "not-kiosk" || phase.kind === "offline" || phase.kind === "setup")) {
+    return <HomePage name={state?.gameName ?? "Check-in"} reason={state && !state.phone.allowed ? state.phone.reason : undefined} />;
+  }
 
   if (phase.kind === "offline") {
     return (
@@ -527,7 +548,7 @@ export function KioskPage() {
         <div className="k-row k-offers">
           {w.canLinkPhone && (
             <button type="button" className="k-button k-quiet" disabled={busy} onClick={() => void linkPhone()}>
-              Link my phone
+              {phone ? "Remember this phone" : "Link my phone"}
             </button>
           )}
           {w.canSetPin && (
@@ -539,6 +560,7 @@ export function KioskPage() {
             Done
           </button>
         </div>
+        {phone && <BackToGames ctx={venue} alsoPlaying={false} />}
       </div>
     );
   }
@@ -548,7 +570,7 @@ export function KioskPage() {
       <div className="k-side">
         {brand}
         <h1>Check in</h1>
-        <p className="k-sub">Type your phone number</p>
+        <p className="k-sub">{linked ? "This phone is yours here now. Type your number to check in." : "Type your phone number"}</p>
         <div className={`k-number${digits.length > 12 ? " is-long" : ""}`} aria-live="polite" aria-label="Your phone number">
           {digits ? formatTyping(digits, country) : <span className="k-placeholder">Phone number</span>}
         </div>
@@ -559,6 +581,7 @@ export function KioskPage() {
           {busy ? "Checking in…" : "Check in"}
         </button>
         <p className="k-fine">We keep your number to count your visits. Ask our staff to remove it at any time.</p>
+        {phone && <BackToGames ctx={venue} alsoPlaying={false} />}
       </div>
       <Keypad onDigit={typeDigit} onDelete={deleteDigit} onClear={clearDigits} disabled={busy} />
     </div>

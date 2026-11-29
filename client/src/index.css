@@ -690,3 +690,19 @@ select {
   gap: 0.45rem;
   line-height: 1.45;
 }
+
+/* A switch in the settings: the box and its name on one line, the hint under them. */
+.settings label.switch {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+}
+.settings label.switch input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+.settings label.switch .small {
+  grid-column: 1 / -1;
+}

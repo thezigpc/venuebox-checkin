@@ -4,7 +4,6 @@ import { ErrorBoundary, OnScreenKeyboard } from "@bargames/gamekit/client";
 import { basePath } from "@bargames/sdk/client";
 import { KioskPage } from "./pages/KioskPage";
 import { AdminPage } from "./pages/AdminPage";
-import { HomePage } from "./pages/HomePage";
 import "./index.css";
 
 // One page per path (bargames.json routes: table "/kiosk", admin "/admin").
@@ -13,7 +12,9 @@ const base = basePath();
 const bare = base && (location.pathname === base || location.pathname.startsWith(base + "/")) ? location.pathname.slice(base.length) : location.pathname;
 const path = bare.replace(/\/+$/, "") || "/";
 const isKiosk = path === "/kiosk";
-const Page = isKiosk ? KioskPage : path === "/admin" ? AdminPage : HomePage;
+// "/" is a patron's own phone: the same check-in, when staff allow phones at the venue.
+const PhonePage = () => <KioskPage phone />;
+const Page = isKiosk ? KioskPage : path === "/admin" ? AdminPage : PhonePage;
 
 function CrashScreen({ reload }: { reload: () => void }) {
   // Nobody at a kiosk should have to fix it: try again on its own.
