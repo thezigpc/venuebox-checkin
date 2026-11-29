@@ -436,3 +436,12 @@ app's web view. So `bg.screen(req)` works there as it does for a screen plugged 
 and `isKiosk` takes it with no setup. Check-in needed no change (88 tests pass, box-screen
 kiosk included). The desktop app's side (setting the cookie, kiosk and lock mode, reporting
 touch) is being built in its own session; Android comes later.
+
+**Open (asked 2026-11-29):** put the counter screen on the box's screens, and link to it from
+the box admin. The manifest has one screen page (`routes.table`) and one admin link
+(`routes.admin`). Asked for:
+- named extra views (`/counter`, touch only, staff only, never on idle TVs);
+- the box's signed word on which view it assigned a screen (`bg.screen(req).view`), so a screen
+  staff assigned "counter" gets a counter-only scope with no password: no export, settings,
+  kiosks or deleting members;
+- extra admin links.
