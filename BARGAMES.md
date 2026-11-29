@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.6.0 (published 2026-11-29, not on the box yet).** SDK 0.27.0 (box 0.38.0): **the counter on the box's screens**.
+**0.6.0 (published 2026-11-29, on the venue box since 2026-11-29, box 0.38.1).** SDK 0.27.0 (box 0.38.0): **the counter on the box's screens**.
 - Manifest `"views"`: "Counter (staff)" (`/counter`, touch only, for staff), so staff put it on
   a touch screen from the TVs page, a Venuebox app's screen (desktop, Android) included.
   `"adminLinks"`: "Counter screen" in the box admin, next to Check-in's Settings.
