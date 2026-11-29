@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.3.0 (2026-11-29).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
+**0.3.0 (published 2026-11-29, not installed on a box yet).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
 - Two staff settings, both off by default: "Phones can check in" and "Phones only during
   opening hours". See "Who can check people in" below.
 - At the venue means `bg.onSiteVia(req)` is "local" or "venue-ip"; a whitelisted address doesn't
@@ -327,10 +327,14 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
+- **0.3.0 is published** (2026-11-29): commit 3c9c04f, "Publish image" run 46294016527, green
+  in 42 s. An anonymous pull of the 0.3.0 manifest returned 200, digest
+  `sha256:d629431fc451d634493cfb6f973ae0a93048efaec99510f57a477c9e723ef18a`.
 - **0.2.1 is published** (2026-11-29): commit 2a81612, "Publish image" run 46230833559. An
   anonymous pull of the 0.2.1 manifest returned 200, digest
   `sha256:541135b3076a9e164a8619e2d1c07832aa6ebedc1034df25aeb5c4ee2942cf1a`.
-- Not installed on any box yet. 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
+- Not installed on any box yet. Phone check-in needs box 0.35.0 (older boxes: phones get the
+  box's "on site" word, and the hours switch does nothing). 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
   its own file), and the venue's OK under Settings → Members.
 
 ## SDK requests
