@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.6.0 (2026-11-29).** SDK 0.27.0 (box 0.38.0): **the counter on the box's screens**.
+**0.6.0 (published 2026-11-29, not on the box yet).** SDK 0.27.0 (box 0.38.0): **the counter on the box's screens**.
 - Manifest `"views"`: "Counter (staff)" (`/counter`, touch only, for staff), so staff put it on
   a touch screen from the TVs page, a Venuebox app's screen (desktop, Android) included.
   `"adminLinks"`: "Counter screen" in the box admin, next to Check-in's Settings.
@@ -421,6 +421,11 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
+- **0.6.0 is published** (2026-11-29): commit d027f3f, "Publish image" run 46311488126, green
+  in 44 s. An anonymous pull of the 0.6.0 manifest returned 200, digest
+  `sha256:55dae9dc0f83bd5e0d0fcb556cdcaf0ceb57c7584f311c8aaf82c90497ca3f08`. Needs box 0.38.0 for
+  the counter view and the admin link (an older box ignores both; the counter still works
+  signed in as staff).
 - **0.5.0 is published** (2026-11-29): commit cd60166, "Publish image" run 46309597149, green
   in 51 s. An anonymous pull of the 0.5.0 manifest returned 200, digest
   `sha256:63f546a1324d1c4c1380b6fc1c9a2226038647ca949da9773ff2c7d65ddbcb3e`.
