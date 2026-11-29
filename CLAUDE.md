@@ -25,7 +25,7 @@ means it's built for a box). It also runs standalone for development.
   session (ListAgents; its name starts with "GameBroker") as "SDK requests".
 - Pattern source: `C:\CodeProjects\VenueboxPhotoWall` (read only).
 - Members on the platform: `C:\CodeProjects\GameBroker\docs\MEMBERS.md`.
-- Vendored: `vendor/bargames-sdk-0.22.1.tgz`, `vendor/bargames-gamekit-0.10.6.tgz`. New versions
+- Vendored: `vendor/bargames-sdk-0.23.0.tgz`, `vendor/bargames-gamekit-0.10.6.tgz`. New versions
   arrive under new file names; never overwrite a tarball (the lockfile pins its hash).
 
 ## Layout

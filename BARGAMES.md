@@ -1,8 +1,19 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.22.1, game kit 0.10.6 (0.2.0).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.23.0, game kit 0.10.6 (0.2.1).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
+
+**0.2.1 (not published yet: built and tested on this PC).** SDK 0.23.0 (box 0.34.0):
+- `bg.members.access().box` tells a box that isn't answering from a venue that said no. When
+  the box is silent, the staff page says so and no longer points staff at a setting; the box is
+  asked again after 3 seconds, not 20. Once members have moved, a silent box still means no
+  check-in (503), never the file.
+- Today's list asks for its members with `bg.members.getMany` (one call, 500 at a time). A box
+  before 0.34.0 answers 404 and is asked the way 0.2.0 did.
+- `recordVisit`'s `at` is **not used**. Replaying needs a check-in taken while the box was
+  away, and there can't be one: without the box the kiosk can't look a number up or check a
+  PIN, and keeping numbers on disk to do it later would break two of this app's rules.
 
 **0.2.0 (published 2026-11-29, not installed on a box yet).** What changed from
 0.1.0, all from SDK 0.20.0 to 0.22.1:
@@ -221,7 +232,7 @@ Two bugs found this way and fixed: the staff page closed a new kiosk's link stra
 with the on-screen keyboard open the Done button moved as the keyboard closed mid-tap (the
 first-name step is now pinned to the top).
 
-## Tests (`npm test`: 79 pass)
+## Tests (`npm test`: 80 pass)
 - **Shared:** parsing by country, formatting as typed, masking, first names, settings limits,
   the 4 AM day start.
 - **Check-in:** first visit and name step, the repeat window (and the setting), invalid
@@ -280,6 +291,7 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
+- **0.2.1 is not published.** It's in the working tree only.
 - Not installed on any box yet. 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
   its own file), and the venue's OK under Settings → Members.
 
@@ -288,13 +300,6 @@ All six from 0.1.0 were answered in SDK 0.20.0 to 0.22.0: members in core with a
 scope, `bg.member(req)` and `linkUrl`; `bg.screen(req)`; `checked_in`; `"kiosk": true` for
 touch-only table views; `ctx.venue.country`. Casting with a path isn't needed any more.
 
-New, from building 0.2.0:
-1. **A sign that members calls failed because the box couldn't be reached, as opposed to "the
-   venue said no".** `bg.members.access()` answers `{ manage: false }` for both. Check-in treats
-   both as "not allowed", which is the safe reading, but the staff page then tells staff to
-   change a setting when the real trouble is the box.
-2. **Several members in one call** (`bg.members.getMany(ids)`). Today's list needs the names for
-   up to 500 visits; it uses `list()` (everyone) when there are more than a few.
-3. **The time of a visit in `recordVisit`'s answer is the box's clock**, which is fine; an
-   optional `at` would let an app replay check-ins it took while the box was unreachable. Not
-   needed today.
+The three from building 0.2.0 were answered in SDK 0.23.0: `access().box`,
+`bg.members.getMany(ids)`, and `at` on `recordVisit` (see 0.2.1 at the top for why the last
+one isn't used). Nothing is open.

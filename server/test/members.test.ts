@@ -1,4 +1,4 @@
-// Members in the box's core (SDK 0.22.0): the box's screens as kiosks, PINs, phone links,
+// Members in the box's core (SDK 0.22.0, 0.23.0): the box's screens as kiosks, PINs, phone links,
 // blocked members, the one-time move of the members this app kept itself, and what happens
 // when the venue hasn't allowed (or stops allowing) the app to manage members.
 import { after, before, describe, test } from "node:test";
@@ -171,6 +171,20 @@ describe("members kept by the box", () => {
     assert.match(csv, /\r\n,riley@example\.com,Riley,Rye,/);
   });
 
+  test("today asks the box for its members in one call; a box before 0.34.0 is asked the old way", async () => {
+    core.calls.length = 0;
+    const today = await json<Today>(t.get("/api/admin/today", token));
+    assert.equal(today.checkIns.length, 1);
+    assert.deepEqual(core.calls.filter((c) => c !== "GET /internal/members/access"), ["POST /internal/members/many"]);
+    core.many = false;
+    try {
+      const old = await json<Today>(t.get("/api/admin/today", token));
+      assert.deepEqual(old.checkIns, today.checkIns);
+    } finally {
+      core.many = true;
+    }
+  });
+
   test("today lists the box's members; one deleted in the box admin is counted, not listed", async () => {
     const today = await json<Today>(t.get("/api/admin/today", token));
     // Ten hours on it is 6 AM: a new day began at 4, so only Sam's last visit is today's.
@@ -243,6 +257,18 @@ describe("moving the members this app kept to the box", () => {
       core.manage = true;
       t.checkin.members.refresh();
       assert.equal((await kiosk.checkIn("8285550177")).status, 200);
+
+      // The box stops answering: still no file, and staff aren't sent to a setting.
+      core.down = true;
+      t.checkin.members.refresh();
+      assert.equal((await kiosk.checkIn("8285550177")).status, 503);
+      const silent = await json<AdminState>(t.get("/api/admin/state", await staffToken(t)));
+      assert.match(silent.membersProblem ?? "", /isn't answering/);
+      assert.doesNotMatch(silent.membersProblem ?? "", /Settings → Members/);
+      assert.equal(silent.members, "box");
+      core.down = false;
+      t.checkin.members.refresh();
+      assert.equal((await kiosk.checkIn("8285550177")).status, 200);
     } finally {
       await t.stop();
       await core.close();
@@ -260,6 +286,15 @@ describe("moving the members this app kept to the box", () => {
       assert.equal(core.book.count(), 0);
       const s = await json<AdminState>(t.get("/api/admin/state", await staffToken(t)));
       assert.deepEqual([s.members, s.membersProblem], ["local", null]);
+
+      // The box doesn't answer: the app carries on with its own members and says why.
+      core.down = true;
+      const silent = await json<AdminState>(t.get("/api/admin/state", await staffToken(t)));
+      assert.equal(silent.members, "local");
+      assert.match(silent.membersProblem ?? "", /isn't answering/);
+      assert.equal(silent.counts.members, 1);
+      assert.equal((await json<Ok>(kiosk.checkIn(SAM))).result, "already");
+      core.down = false;
 
       core.manage = true;
       t.checkin.members.refresh();

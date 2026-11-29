@@ -20,6 +20,10 @@ export interface FakeCore {
   book: MemberBook;
   /** Whether the venue lets Check-in manage members (Settings → Members). */
   manage: boolean;
+  /** True plays a box that doesn't answer members calls (500). */
+  down: boolean;
+  /** False plays a box before 0.34.0: no "several members at once". */
+  many: boolean;
   /** Every members call the app made: "POST /internal/members/find". */
   calls: string[];
   close(): Promise<void>;
@@ -32,7 +36,7 @@ const PIN_TRIES = 5;
  * `members`, also the members API (box 0.33.0); without, an older box (404).
  */
 export async function fakeCore(opts: { members?: boolean; manage?: boolean; country?: string; now?: () => number } = {}): Promise<FakeCore> {
-  const core: FakeCore = { url: "", events: [], book: new MemberBook(), manage: opts.manage ?? true, calls: [], close: async () => undefined };
+  const core: FakeCore = { url: "", events: [], book: new MemberBook(), manage: opts.manage ?? true, down: false, many: true, calls: [], close: async () => undefined };
   const wrong = new Map<string, number>();
   const now = opts.now ?? Date.now;
 
@@ -40,6 +44,7 @@ export async function fakeCore(opts: { members?: boolean; manage?: boolean; coun
   async function membersApi(method: string, url: string, body: Record<string, unknown>): Promise<[number, unknown]> {
     const p = new URL(url, "http://x").pathname;
     core.calls.push(`${method} ${p}`);
+    if (core.down) return [500, { error: "the box is restarting" }];
     if (p === "/internal/members/access") return [200, { read: true, manage: core.manage }];
     if (!core.manage) return [403, { error: "The venue hasn't allowed this app to manage members." }];
     const book = core.book;
@@ -48,6 +53,7 @@ export async function fakeCore(opts: { members?: boolean; manage?: boolean; coun
       return [200, { member: m ? memberView(m) : null }];
     }
     if (p === "/internal/members/count") return [200, { count: book.count() }];
+    if (p === "/internal/members/many" && core.many) return [200, { members: book.getMany(body.ids).map(memberView) }];
     if (p === "/internal/members/search") {
       const r = book.search(body, Number(body.limit) || 50);
       return [200, { total: r.total, members: r.members.map(memberView) }];

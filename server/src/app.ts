@@ -525,11 +525,13 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     safe(async (_req, res) => {
       memberStore.refresh();
       const membersProblem = await memberStore.problem();
+      // With a problem the box's members may be out of reach, or the app may still be on its own.
+      const where = await members.where().catch(() => "box" as const);
       const body: AdminState = {
         settings: effective(),
-        counts: { members: membersProblem ? 0 : await members.count(), visits: visits.count(), kiosks: kiosks.list().length },
+        counts: { members: await members.count().catch(() => 0), visits: visits.count(), kiosks: kiosks.list().length },
         onBox: bg.connected,
-        members: membersProblem ? "box" : await members.where(),
+        members: where,
         membersProblem,
         countryFromVenue: followsVenue(),
       };

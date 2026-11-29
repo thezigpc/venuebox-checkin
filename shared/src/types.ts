@@ -119,7 +119,7 @@ export interface AdminState {
   onBox: boolean;
   /** Where members are kept: the box (shared with every app) or this app's own file. */
   members: "box" | "local";
-  /** Set when members can't be reached (the venue turned the app's access off). */
+  /** Set when members can't be reached (the venue turned the app's access off, or the box isn't answering). */
   membersProblem: string | null;
   /** The venue's country from the box, when the country setting follows it. */
   countryFromVenue: boolean;

@@ -1,7 +1,7 @@
 // Members: the people who have checked in. ALL member storage sits behind MemberStore.
 //
 // On a box whose venue allowed it (Settings → Members; manifest "members": { "manage": true },
-// SDK 0.22.0) members live in the box's core, shared with every app: CoreMemberStore.
+// SDK 0.22.0, 0.23.0) members live in the box's core, shared with every app: CoreMemberStore.
 // Anywhere else (standalone, an older box, a venue that hasn't said yes) they live in this
 // app's /data (members.json): JsonMemberStore. VenueMemberStore picks between the two and
 // moves the local members to the box once, the first time the box says yes.
@@ -10,7 +10,7 @@
 // record learns about one.
 
 import { randomBytes } from "node:crypto";
-import { MemberError, type MemberView } from "@bargames/sdk";
+import { MAX_MANY, MemberError, type MemberView } from "@bargames/sdk";
 import type { MembersApi } from "@bargames/sdk/server";
 import { log, type JsonStore } from "@bargames/gamekit/server";
 import { cleanFirstName, isE164, type ContactConsent } from "@checkin/shared";
@@ -296,7 +296,12 @@ function fromView(v: MemberView): Member {
   };
 }
 
-/** Members in the box's core (bg.members). The box's clock stamps visits, and it checks PINs. */
+/**
+ * Members in the box's core (bg.members). The box's clock stamps visits, and it checks PINs.
+ * recordVisit's `at` (SDK 0.23.0, for replaying check-ins taken while the box was away) isn't
+ * used: without the box the kiosk can't look a number up or check a PIN, and the app won't keep
+ * numbers on disk to do it later, so there is nothing to replay.
+ */
 export class CoreMemberStore implements MemberStore {
   constructor(private readonly api: MembersApi) {}
 
@@ -315,13 +320,23 @@ export class CoreMemberStore implements MemberStore {
   }
 
   async getMany(ids: readonly string[]): Promise<Map<string, Member>> {
-    const want = new Set(ids);
+    const want = [...new Set(ids)];
     const out = new Map<string, Member>();
-    if (want.size <= 6) {
-      for (const v of await Promise.all([...want].map((id) => this.api.get(id)))) if (v) out.set(v.id, fromView(v));
+    try {
+      for (let i = 0; i < want.length; i += MAX_MANY) {
+        for (const v of await this.api.getMany(want.slice(i, i + MAX_MANY))) out.set(v.id, fromView(v));
+      }
+      return out;
+    } catch (err) {
+      // A box before 0.34.0 has no "several at once" (404): ask the way 0.2.0 did.
+      if (!(err instanceof MemberError && err.status === 404)) throw err;
+    }
+    out.clear();
+    if (want.length <= 6) {
+      for (const v of await Promise.all(want.map((id) => this.api.get(id)))) if (v) out.set(v.id, fromView(v));
     } else {
-      // One call for a busy night's list, not one per check-in.
-      for (const v of await this.api.list()) if (want.has(v.id)) out.set(v.id, fromView(v));
+      const wanted = new Set(want);
+      for (const v of await this.api.list()) if (wanted.has(v.id)) out.set(v.id, fromView(v));
     }
     return out;
   }
@@ -384,6 +399,12 @@ export class CoreMemberStore implements MemberStore {
 
 /** How long the box's answer to "may this app manage members" is believed. */
 const ACCESS_TTL_MS = 20_000;
+/** A box that didn't answer is asked again much sooner. */
+const UNREACHABLE_TTL_MS = 3_000;
+export const BOX_UNREACHABLE_MESSAGE = "The box isn't answering, so its members can't be reached right now. Check-in keeps trying; there's no setting to change.";
+/** For the staff page while the app still keeps its own members. */
+export const BOX_UNREACHABLE_LOCAL_MESSAGE =
+  "The box isn't answering, so Check-in can't tell whether it may use the box's members. It's using its own for now and keeps trying; there's no setting to change.";
 export const BOX_OFF_MESSAGE = "The venue has turned off member access for Check-in. Turn it back on in the box admin under Settings → Members.";
 
 /**
@@ -398,6 +419,8 @@ export const BOX_OFF_MESSAGE = "The venue has turned off member access for Check
 export class VenueMemberStore implements MemberStore {
   private readonly core: CoreMemberStore;
   private manage = false;
+  /** The box didn't answer the last time it was asked (SDK 0.23.0 tells this from "not allowed"). */
+  private unreachable = false;
   private checkedAt = 0;
   private moved = false;
   private moving: Promise<void> | undefined;
@@ -429,7 +452,7 @@ export class VenueMemberStore implements MemberStore {
   async problem(): Promise<string | null> {
     try {
       await this.pick();
-      return null;
+      return this.unreachable ? BOX_UNREACHABLE_LOCAL_MESSAGE : null;
     } catch (err) {
       return err instanceof MemberError ? err.message : "The box's members can't be reached right now.";
     }
@@ -437,12 +460,15 @@ export class VenueMemberStore implements MemberStore {
 
   private async pick(): Promise<MemberStore> {
     if (!this.o.connected) return this.o.local;
-    if (Date.now() - this.checkedAt > ACCESS_TTL_MS) {
-      this.manage = (await this.o.api.access()).manage;
+    if (Date.now() - this.checkedAt > (this.unreachable ? UNREACHABLE_TTL_MS : ACCESS_TTL_MS)) {
+      const a = await this.o.api.access();
+      this.manage = a.manage;
+      this.unreachable = a.box === "unreachable";
       this.checkedAt = Date.now();
     }
     if (!this.manage) {
-      if (this.moved) throw new MemberError(503, BOX_OFF_MESSAGE);
+      // Once the members are the box's, a silent box is no reason to use the file either.
+      if (this.moved) throw new MemberError(503, this.unreachable ? BOX_UNREACHABLE_MESSAGE : BOX_OFF_MESSAGE);
       return this.o.local;
     }
     if (!this.moved || this.o.local.size > 0) {
