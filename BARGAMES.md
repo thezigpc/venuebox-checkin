@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.2.1 (not published yet: built and tested on this PC).** SDK 0.23.0 (box 0.34.0):
+**0.2.1 (published 2026-11-29, not installed on a box yet).** SDK 0.23.0 (box 0.34.0):
 - `bg.members.access().box` tells a box that isn't answering from a venue that said no. When
   the box is silent, the staff page says so and no longer points staff at a setting; the box is
   asked again after 3 seconds, not 20. Once members have moved, a silent box still means no
@@ -291,7 +291,9 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
-- **0.2.1 is not published.** It's in the working tree only.
+- **0.2.1 is published** (2026-11-29): commit 2a81612, "Publish image" run 46230833559. An
+  anonymous pull of the 0.2.1 manifest returned 200, digest
+  `sha256:541135b3076a9e164a8619e2d1c07832aa6ebedc1034df25aeb5c4ee2942cf1a`.
 - Not installed on any box yet. 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
   its own file), and the venue's OK under Settings → Members.
 
