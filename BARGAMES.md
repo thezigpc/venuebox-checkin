@@ -4,7 +4,8 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.5.0 (published 2026-11-29, not on the box yet).** The **counter screen** (`/counter`): a staff tablet beside the kiosk.
+**0.5.0 (published 2026-11-29, on the venue box since 2026-11-29).** The 20 s wait suits the
+box: its gateway's proxy timeout is 60 s and the Cloudflare tunnel's about 100 s (GameBroker). The **counter screen** (`/counter`): a staff tablet beside the kiosk.
 - Each check-in shows up as it happens (long polling `/api/admin/live`: plain requests that
   wait up to 20 s, so nothing to set up on the gateway; 81 ms from the kiosk's tap to the
   counter on the mock box). "Already checked in" shows too. An optional chime.
