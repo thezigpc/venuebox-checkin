@@ -1,10 +1,15 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.3.0).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.3.1).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.3.0 (published 2026-11-29, not installed on a box yet).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
+**0.3.1 (2026-11-29).** A grace period for "Phones only during opening hours": staff set
+how many minutes before opening phones may start, and after closing they may keep going (each 0
+to 240, default 0; passed to `venueOpen` as its margin). Tested at the edges (60 minutes before a
+9 PM opening allows 8 PM, 59 doesn't; the same after closing).
+
+**0.3.0 (published 2026-11-29, on the venue box since 2026-11-29).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
 - Two staff settings, both off by default: "Phones can check in" and "Phones only during
   opening hours". See "Who can check people in" below.
 - At the venue means `bg.onSiteVia(req)` is "local" or "venue-ip"; a whitelisted address doesn't
@@ -119,7 +124,8 @@ isn't a kiosk may check in when all of these hold:
   through the tunnel). "whitelist" doesn't count: staff whitelist addresses such as a home or a
   sister venue, and that person isn't at the bar. On a box before 0.35.0 it's `bg.onSite(req)`.
   Off a box, never;
-- with "only during opening hours" on, `bg.venueOpen(ctx)` says open. Hours the box doesn't
+- with "only during opening hours" on, `bg.venueOpen(ctx)` says open, widened by the staff's
+  minutes before opening and after closing (0.3.1). Hours the box doesn't
   know (not set, older box) don't close anything, and the staff page says so.
 
 A phone is told apart from another by a salted hash of its address on the venue's network (the

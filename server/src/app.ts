@@ -233,7 +233,8 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
    *    through the tunnel ("venue-ip"), by bg.onSiteVia (SDK 0.24.0). A whitelisted address
    *    doesn't count (staff whitelist homes and sister venues), nor anyone let in from
    *    elsewhere by open mode or a staff sign-in. Never true off a box;
-   *  - with "only during opening hours" on, the venue is open by the box's hours. Hours the box
+   *  - with "only during opening hours" on, the venue is open by the box's hours, widened by
+   *    staff's minutes early and late (bg's margin, SDK 0.24.0). Hours the box
    *    doesn't know (not set, or an older box) don't close anything.
    */
   function atVenue(req: Request): boolean {
@@ -246,7 +247,9 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   async function phoneState(req: Request): Promise<KioskState["phone"]> {
     if (!settings.phoneCheckIn) return { allowed: false, reason: "off" };
     if (!atVenue(req)) return { allowed: false, reason: "off-site" };
-    if (settings.hoursOnly && (await venueOpen(bg, now())).open === false) return { allowed: false, reason: "closed" };
+    if (settings.hoursOnly && (await venueOpen(bg, now(), { before: settings.hoursEarlyMin, after: settings.hoursLateMin })).open === false) {
+      return { allowed: false, reason: "closed" };
+    }
     return { allowed: true };
   }
 

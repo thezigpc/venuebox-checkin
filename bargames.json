@@ -2,8 +2,8 @@
   "id": "checkin",
   "name": "Check-in",
   "kind": "app",
-  "version": "0.3.0",
-  "image": "ghcr.io/thezigpc/venuebox-checkin:0.3.0",
+  "version": "0.3.1",
+  "image": "ghcr.io/thezigpc/venuebox-checkin:0.3.1",
   "port": 3016,
   "sdk": { "version": "0.24.0", "level": 2 },
   "routes": {

@@ -397,6 +397,20 @@ describe("a patron's own phone", () => {
       // Kiosks don't keep hours.
       assert.equal((await boxScreen(t).checkIn("8285550191")).status, 200);
 
+      // A grace period: 8 PM is within an hour before a 9 PM opening, and the staff page keeps it.
+      assert.equal((await t.send("PUT", "/api/admin/settings", { hoursEarlyMin: 60 }, token)).status, 200);
+      assert.deepEqual(await me(p), { allowed: true });
+      assert.equal((await t.send("PUT", "/api/admin/settings", { hoursEarlyMin: 59 }, token)).status, 200);
+      assert.deepEqual(await me(p), { allowed: false, reason: "closed" });
+      assert.equal((await t.send("PUT", "/api/admin/settings", { hoursEarlyMin: 241 }, token)).status, 400);
+      // …and after closing: open 2 PM to 7 PM, it's 8 PM.
+      core.hours = { open: "14:00", close: "19:00" };
+      assert.equal((await t.send("PUT", "/api/admin/settings", { hoursEarlyMin: 0, hoursLateMin: 61 }, token)).status, 200);
+      assert.deepEqual(await me(p), { allowed: true });
+      assert.equal((await t.send("PUT", "/api/admin/settings", { hoursLateMin: 60 }, token)).status, 200);
+      assert.deepEqual(await me(p), { allowed: false, reason: "closed" });
+      await t.send("PUT", "/api/admin/settings", { hoursLateMin: 0 }, token);
+
       core.hours = { open: "17:00", close: "02:00" };
       
       assert.equal((await p.checkIn("8285550192")).status, 200);

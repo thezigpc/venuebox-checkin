@@ -16,6 +16,10 @@ export interface Settings {
   phoneCheckIn: boolean;
   /** Phones may check in only while the venue is open (its hours are the box's, under Venue). */
   hoursOnly: boolean;
+  /** With hoursOnly: phones may start this many minutes before opening… */
+  hoursEarlyMin: number;
+  /** …and keep going this many minutes after closing. */
+  hoursLateMin: number;
 }
 
 export const DEFAULT_NAME = "Check-in";
@@ -27,6 +31,8 @@ export const DEFAULT_SETTINGS: Settings = {
   retentionDays: 365,
   phoneCheckIn: false,
   hoursOnly: false,
+  hoursEarlyMin: 0,
+  hoursLateMin: 0,
 };
 
 const SWITCHES = ["phoneCheckIn", "hoursOnly"] as const satisfies readonly (keyof Settings)[];
@@ -34,6 +40,8 @@ const SWITCHES = ["phoneCheckIn", "hoursOnly"] as const satisfies readonly (keyo
 export const LIMITS = {
   repeatWindowHours: [1, 24],
   retentionDays: [30, 1825],
+  hoursEarlyMin: [0, 240],
+  hoursLateMin: [0, 240],
 } as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>;
 
 export const MAX_NAME_SETTING = 60;
@@ -43,6 +51,8 @@ export type SettingsResult = { ok: true; value: Settings } | { ok: false; error:
 const LABELS: Record<keyof typeof LIMITS, string> = {
   repeatWindowHours: "Hours before the same number counts as a new visit",
   retentionDays: "Days to keep visits",
+  hoursEarlyMin: "Minutes before opening",
+  hoursLateMin: "Minutes after closing",
 };
 
 /** Applies a patch from the staff page; refuses out-of-range values with a message. */

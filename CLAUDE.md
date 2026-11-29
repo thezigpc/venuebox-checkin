@@ -18,7 +18,7 @@ means it's built for a box). It also runs standalone for development.
    - A phone (`phoneState`): only with "Phones can check in" on (off by default), only when the
      box says it's on the venue's own network or Wi-Fi (`bg.onSiteVia`: "local" or "venue-ip",
      never "whitelist"), and with "only during opening hours" on, only while the box's hours say
-     open. Each phone gets a few check-ins a day.
+     open (widened by the staff's grace minutes). Each phone gets a few check-ins a day.
    - Being staff is never enough, and staff can't check someone in from the staff page.
 3. **A member's PIN is the box's to check.** A member with one gets nothing from the kiosk (not
    their name, not "already checked in") until it's right. Never fall back to the local file

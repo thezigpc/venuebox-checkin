@@ -27,7 +27,8 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
   opens Check-in on their own phone and checks in there, so a venue doesn't need a kiosk. A
   phone on mobile data or away from the venue can't, and each phone gets 5 check-ins per 12
   hours. A second switch allows it only while the venue is open, by the opening hours set in
-  the box admin under Venue (box 0.35.0). Kiosks can always check in.
+  the box admin under Venue (box 0.35.0), with a grace period staff choose before opening
+  and after closing. Kiosks can always check in.
 - **Otherwise only kiosks can check people in.**
   - A touch screen plugged into the box is a kiosk already. Put Check-in on it in the box
     admin; there's nothing to set up.

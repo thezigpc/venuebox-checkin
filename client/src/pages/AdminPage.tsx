@@ -6,10 +6,27 @@
 // they behave the same on every screen (a box touch screen in the old devtools touch mode
 // answers dialogs "yes" by itself).
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { BoxAdminLink, VenueAnnouncement } from "@bargames/gamekit/client";
 import { bgUrl, isOnBox } from "@bargames/sdk/client";
-import { COUNTRIES, LIMITS, type AdminState, type KioskList, type MemberSearch, type NewKioskInvite, type StaffKiosk, type StaffMember, type Today } from "@checkin/shared";
+import {
+  COUNTRIES,
+  LIMITS,
+  type AdminState,
+  type KioskList,
+  type MemberSearch,
+  type NewKioskInvite,
+  type StaffKiosk,
+  type StaffMember,
+  type Today,
+} from "@checkin/shared";
 import { api, ApiError } from "../api";
 import { Qr } from "../Qr";
 import { StaffGate, type Staff } from "../StaffGate";
@@ -25,16 +42,39 @@ interface Ctx {
   run: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 }
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-const date = (iso: string) => new Date(iso).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const time = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const date = (iso: string) =>
+  new Date(iso).toLocaleDateString([], {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`;
 
 /** A button that asks "sure?" on the page before it acts. */
-function Confirm({ label, question, yes, onYes, danger = true }: { label: string; question: string; yes: string; onYes: () => void | Promise<void>; danger?: boolean }) {
+function Confirm({
+  label,
+  question,
+  yes,
+  onYes,
+  danger = true,
+}: {
+  label: string;
+  question: string;
+  yes: string;
+  onYes: () => void | Promise<void>;
+  danger?: boolean;
+}) {
   const [asking, setAsking] = useState(false);
   if (!asking)
     return (
-      <button type="button" className={danger ? "danger" : ""} onClick={() => setAsking(true)}>
+      <button
+        type="button"
+        className={danger ? "danger" : ""}
+        onClick={() => setAsking(true)}
+      >
         {label}
       </button>
     );
@@ -76,31 +116,54 @@ function TodayCard({ ctx, refreshKey }: { ctx: Ctx; refreshKey: number }) {
     <section className="card">
       <div className="card-head">
         <h2>Today's check-ins</h2>
-        <span className="big-count" aria-label={today ? plural(today.count, "check-in") : undefined}>
+        <span
+          className="big-count"
+          aria-label={today ? plural(today.count, "check-in") : undefined}
+        >
           {today ? today.count : "…"}
         </span>
       </div>
-      {today && <p className="muted small">Since {time(today.since)}. Newest first.</p>}
-      {today && today.checkIns.length === 0 && <p className="muted">Nobody has checked in yet today.</p>}
+      {today && (
+        <p className="muted small">Since {time(today.since)}. Newest first.</p>
+      )}
+      {today && today.checkIns.length === 0 && (
+        <p className="muted">Nobody has checked in yet today.</p>
+      )}
       {today && today.checkIns.length > 0 && (
         <ul className="rows">
           {today.checkIns.map((c) => (
             <li key={`${c.memberId}-${c.at}`}>
               <span className="when">{time(c.at)}</span>
-              <span className="who">{c.firstName || <span className="muted">No name</span>}</span>
+              <span className="who">
+                {c.firstName || <span className="muted">No name</span>}
+              </span>
               <span className="phone">{c.contactMasked}</span>
-              <span className={`tag${c.firstVisit ? " is-new" : ""}`}>{c.firstVisit ? "First visit" : `Visit ${c.visit}`}</span>
+              <span className={`tag${c.firstVisit ? " is-new" : ""}`}>
+                {c.firstVisit ? "First visit" : `Visit ${c.visit}`}
+              </span>
             </li>
           ))}
         </ul>
       )}
-      {today && today.count > today.checkIns.length && <p className="muted small">Showing the latest {today.checkIns.length}.</p>}
+      {today && today.count > today.checkIns.length && (
+        <p className="muted small">
+          Showing the latest {today.checkIns.length}.
+        </p>
+      )}
     </section>
   );
 }
 
 // ------------------------------------------------------------------ members
-function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () => void }) {
+function MemberRow({
+  m,
+  ctx,
+  onGone,
+}: {
+  m: StaffMember;
+  ctx: Ctx;
+  onGone: () => void;
+}) {
   const [full, setFull] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -115,13 +178,17 @@ function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () =>
   const clearPin = async () => {
     const r = await ctx.run(() => api.clearPin(m.id));
     if (!r) return;
-    ctx.notify(`${m.firstName || "The member"}'s PIN is cleared. They can choose a new one at their next check-in.`);
+    ctx.notify(
+      `${m.firstName || "The member"}'s PIN is cleared. They can choose a new one at their next check-in.`,
+    );
     onGone();
   };
   const remove = async () => {
     const r = await ctx.run(() => api.deleteMember(m.id));
     if (!r) return;
-    ctx.notify(`Deleted${m.firstName ? ` ${m.firstName}` : ""}: the member and ${plural(r.visitsRemoved, "visit")}.`);
+    ctx.notify(
+      `Deleted${m.firstName ? ` ${m.firstName}` : ""}: the member and ${plural(r.visitsRemoved, "visit")}.`,
+    );
     onGone();
   };
 
@@ -134,7 +201,8 @@ function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () =>
         </span>
         <span className="phone">{full || m.contactMasked}</span>
         <span className="muted small">
-          {plural(m.visitCount, "visit")} · last {date(m.lastSeen)} · first {date(m.firstSeen)}
+          {plural(m.visitCount, "visit")} · last {date(m.lastSeen)} · first{" "}
+          {date(m.firstSeen)}
           {m.points > 0 && ` · ${plural(m.points, "point")}`}
           {m.hasPin && " · has a PIN"}
         </span>
@@ -150,8 +218,21 @@ function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () =>
             Show contact
           </button>
         )}
-        {m.hasPin && <Confirm label="Clear PIN" question="Clear this member's PIN? Do it only for the member themselves: without it, anyone who knows their number can check in as them." yes="Yes, clear it" onYes={clearPin} danger={false} />}
-        <Confirm label="Delete" question="Delete this member and their visits?" yes="Yes, delete" onYes={remove} />
+        {m.hasPin && (
+          <Confirm
+            label="Clear PIN"
+            question="Clear this member's PIN? Do it only for the member themselves: without it, anyone who knows their number can check in as them."
+            yes="Yes, clear it"
+            onYes={clearPin}
+            danger={false}
+          />
+        )}
+        <Confirm
+          label="Delete"
+          question="Delete this member and their visits?"
+          yes="Yes, delete"
+          onYes={remove}
+        />
       </div>
     </li>
   );
@@ -179,13 +260,25 @@ function MembersCard({ ctx, onChanged }: { ctx: Ctx; onChanged: () => void }) {
       <form onSubmit={(e) => (e.preventDefault(), void search(q.trim()))}>
         <label>
           Find a member
-          <input type="text" value={q} maxLength={40} placeholder="Last 4 digits, or a first name" onChange={(e) => setQ(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          <input
+            type="text"
+            value={q}
+            maxLength={40}
+            placeholder="Last 4 digits, or a first name"
+            onChange={(e) => setQ(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
         </label>
       </form>
       {found && (
         <p className="muted small">
-          {q.trim() ? `${plural(found.total, "match", "matches")}.` : `${plural(found.total, "member")}, most recent first.`}
-          {found.total > found.members.length && ` Showing ${found.members.length}; search to narrow it down.`}
+          {q.trim()
+            ? `${plural(found.total, "match", "matches")}.`
+            : `${plural(found.total, "member")}, most recent first.`}
+          {found.total > found.members.length &&
+            ` Showing ${found.members.length}; search to narrow it down.`}
         </p>
       )}
       {found && found.members.length > 0 && (
@@ -208,12 +301,23 @@ function MembersCard({ ctx, onChanged }: { ctx: Ctx; onChanged: () => void }) {
 }
 
 // ------------------------------------------------------------------ kiosks
-function InviteCard({ invite, onDone }: { invite: NewKioskInvite; onDone: () => void }) {
+function InviteCard({
+  invite,
+  onDone,
+}: {
+  invite: NewKioskInvite;
+  onDone: () => void;
+}) {
   const url = new URL(bgUrl(invite.path), location.origin).toString();
   const [copied, setCopied] = useState(false);
-  const [left, setLeft] = useState(() => Date.parse(invite.expiresAt) - Date.now());
+  const [left, setLeft] = useState(
+    () => Date.parse(invite.expiresAt) - Date.now(),
+  );
   useEffect(() => {
-    const t = setInterval(() => setLeft(Date.parse(invite.expiresAt) - Date.now()), 1000);
+    const t = setInterval(
+      () => setLeft(Date.parse(invite.expiresAt) - Date.now()),
+      1000,
+    );
     return () => clearInterval(t);
   }, [invite.expiresAt]);
   useEffect(() => {
@@ -232,25 +336,41 @@ function InviteCard({ invite, onDone }: { invite: NewKioskInvite; onDone: () => 
   return (
     <div className="invite">
       <h3>Set up “{invite.name}”</h3>
-      <p>On the screen that will be the kiosk, do one of these. It works once, on one screen, for the next {plural(mins, "minute")}.</p>
+      <p>
+        On the screen that will be the kiosk, do one of these. It works once, on
+        one screen, for the next {plural(mins, "minute")}.
+      </p>
       <div className="invite-ways">
         <div>
           <strong>Scan or open the link</strong>
           <Qr url={url} className="invite-qr" />
-          <input type="text" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label="Kiosk link" />
+          <input
+            type="text"
+            readOnly
+            value={url}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Kiosk link"
+          />
           <button type="button" onClick={() => void copy()}>
             {copied ? "Copied" : "Copy link"}
           </button>
         </div>
         <div>
           <strong>Or type this code on the screen</strong>
-          <p className="invite-code">{invite.code.replace(/(\d{4})(\d{4})/, "$1 $2")}</p>
+          <p className="invite-code">
+            {invite.code.replace(/(\d{4})(\d{4})/, "$1 $2")}
+          </p>
           <p className="muted small">
-            For a touch screen plugged into the box: on the box's TVs page, show Check-in on that screen, tap <em>Enter setup code</em> there, and type the code.
+            For a touch screen plugged into the box: on the box's TVs page, show
+            Check-in on that screen, tap <em>Enter setup code</em> there, and
+            type the code.
           </p>
         </div>
       </div>
-      <p className="muted small">Anyone with this link or code can make their device a kiosk until it's used, so don't share it.</p>
+      <p className="muted small">
+        Anyone with this link or code can make their device a kiosk until it's
+        used, so don't share it.
+      </p>
       <button type="button" className="primary" onClick={onDone}>
         Done
       </button>
@@ -258,7 +378,15 @@ function InviteCard({ invite, onDone }: { invite: NewKioskInvite; onDone: () => 
   );
 }
 
-function KioskRow({ k, ctx, onChange }: { k: StaffKiosk; ctx: Ctx; onChange: () => void }) {
+function KioskRow({
+  k,
+  ctx,
+  onChange,
+}: {
+  k: StaffKiosk;
+  ctx: Ctx;
+  onChange: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(k.name);
   const save = async (e: FormEvent) => {
@@ -278,7 +406,15 @@ function KioskRow({ k, ctx, onChange }: { k: StaffKiosk; ctx: Ctx; onChange: () 
     return (
       <li className="member">
         <form className="rename" onSubmit={save}>
-          <input type="text" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label="Kiosk name" autoFocus required />
+          <input
+            type="text"
+            value={name}
+            maxLength={40}
+            onChange={(e) => setName(e.target.value)}
+            aria-label="Kiosk name"
+            autoFocus
+            required
+          />
           <button className="primary" disabled={!name.trim()}>
             Save
           </button>
@@ -299,14 +435,22 @@ function KioskRow({ k, ctx, onChange }: { k: StaffKiosk; ctx: Ctx; onChange: () 
       <div className="member-main">
         <span className="who">{k.name}</span>
         <span className="muted small">
-          Added {date(k.createdAt)} · {k.lastCheckInAt ? `last check-in ${date(k.lastCheckInAt)}, ${time(k.lastCheckInAt)}` : "no check-ins yet"}
+          Added {date(k.createdAt)} ·{" "}
+          {k.lastCheckInAt
+            ? `last check-in ${date(k.lastCheckInAt)}, ${time(k.lastCheckInAt)}`
+            : "no check-ins yet"}
         </span>
       </div>
       <div className="member-actions">
         <button type="button" onClick={() => setEditing(true)}>
           Rename
         </button>
-        <Confirm label="Revoke" question="Stop this screen checking people in?" yes="Yes, revoke" onYes={revoke} />
+        <Confirm
+          label="Revoke"
+          question="Stop this screen checking people in?"
+          yes="Yes, revoke"
+          onYes={revoke}
+        />
       </div>
     </li>
   );
@@ -331,7 +475,8 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
   useEffect(() => {
     if (invite && list && !list.invites.some((i) => i.id === invite.id)) {
       setInvite(null);
-      if (list.kiosks.some((k) => k.name === invite.name)) ctx.notify(`“${invite.name}” is set up.`);
+      if (list.kiosks.some((k) => k.name === invite.name))
+        ctx.notify(`“${invite.name}” is set up.`);
     }
   }, [invite, list, ctx]);
 
@@ -354,10 +499,15 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
     <section className="card">
       <h2>Kiosks</h2>
       <p className="muted small">
-        Only a kiosk can check people in, unless you turn on “Phones can check in” under Settings. A touch screen plugged into the box is one already: put Check-in on it in the box admin (Screens), with nothing to set up here. Any other screen (an iPad, a PC at
-        the counter) is added below. Opening the kiosk page anywhere else does nothing.
+        Only a kiosk can check people in, unless you turn on “Phones can check
+        in” under Settings. A touch screen plugged into the box is one already:
+        put Check-in on it in the box admin (Screens), with nothing to set up
+        here. Any other screen (an iPad, a PC at the counter) is added below.
+        Opening the kiosk page anywhere else does nothing.
       </p>
-      {list && list.kiosks.length === 0 && !invite && <p className="muted">No other screens yet.</p>}
+      {list && list.kiosks.length === 0 && !invite && (
+        <p className="muted">No other screens yet.</p>
+      )}
       {list && list.kiosks.length > 0 && (
         <ul className="rows">
           {list.kiosks.map((k) => (
@@ -371,7 +521,15 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
           .map((i) => (
             <p key={i.id} className="muted small pending">
               “{i.name}” is waiting to be set up (until {time(i.expiresAt)}).{" "}
-              <button type="button" className="link" onClick={() => void run(() => api.cancelInvite(i.id)).then((r) => r && setList(r))}>
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  void run(() => api.cancelInvite(i.id)).then(
+                    (r) => r && setList(r),
+                  )
+                }
+              >
                 Cancel it
               </button>
             </p>
@@ -382,7 +540,14 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
         <form className="add-kiosk" onSubmit={add}>
           <label>
             Add a kiosk
-            <input type="text" value={name} maxLength={40} placeholder="Its name, e.g. Front door" onChange={(e) => setName(e.target.value)} autoComplete="off" />
+            <input
+              type="text"
+              value={name}
+              maxLength={40}
+              placeholder="Its name, e.g. Front door"
+              onChange={(e) => setName(e.target.value)}
+              autoComplete="off"
+            />
           </label>
           <button className="primary">Add a kiosk</button>
         </form>
@@ -394,16 +559,53 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
 // ------------------------------------------------------------------ settings + privacy
 type NumberKey = keyof typeof LIMITS;
 const NUMBER_FIELDS: { key: NumberKey; label: string; hint: string }[] = [
-  { key: "repeatWindowHours", label: "Same number again counts as one visit for (hours)", hint: "Checking in twice within this time says “You're already checked in”." },
-  { key: "retentionDays", label: "Keep visits for (days)", hint: "Older visits are deleted automatically. Members and their visit counts stay until you delete them." },
+  {
+    key: "repeatWindowHours",
+    label: "Same number again counts as one visit for (hours)",
+    hint: "Checking in twice within this time says “You're already checked in”.",
+  },
+  {
+    key: "retentionDays",
+    label: "Keep visits for (days)",
+    hint: "Older visits are deleted automatically. Members and their visit counts stay until you delete them.",
+  },
 ];
+/** Under the opening-hours switch: a grace period either side of the venue's hours. */
+const MARGIN_FIELDS: { key: NumberKey; label: string; hint: string }[] = [
+  {
+    key: "hoursEarlyMin",
+    label: "Phones can start before opening (minutes)",
+    hint: "0 means at opening time.",
+  },
+  {
+    key: "hoursLateMin",
+    label: "Phones can keep going after closing (minutes)",
+    hint: "0 means until closing time.",
+  },
+];
+const ALL_NUMBER_FIELDS = [...NUMBER_FIELDS, ...MARGIN_FIELDS];
 
-function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminState; onSaved: () => void; onBox: boolean }) {
+function SettingsCard({
+  ctx,
+  state,
+  onSaved,
+  onBox,
+}: {
+  ctx: Ctx;
+  state: AdminState;
+  onSaved: () => void;
+  onBox: boolean;
+}) {
   const [name, setName] = useState(state.settings.name);
   const [country, setCountry] = useState(state.settings.country);
   // Number fields are text while typing (kit 0.10.4: type="text" inputMode="numeric"), so a
   // field can be emptied and retyped; the server checks the ranges on save.
-  const [numbers, setNumbers] = useState<Record<NumberKey, string>>(() => Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, String(state.settings[f.key])])) as Record<NumberKey, string>);
+  const [numbers, setNumbers] = useState<Record<NumberKey, string>>(
+    () =>
+      Object.fromEntries(
+        ALL_NUMBER_FIELDS.map((f) => [f.key, String(state.settings[f.key])]),
+      ) as Record<NumberKey, string>,
+  );
   const [phoneCheckIn, setPhoneCheckIn] = useState(state.settings.phoneCheckIn);
   const [hoursOnly, setHoursOnly] = useState(state.settings.hoursOnly);
   const [saving, setSaving] = useState(false);
@@ -411,14 +613,49 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const patch = { name, country, phoneCheckIn, hoursOnly, ...Object.fromEntries(NUMBER_FIELDS.map((f) => [f.key, numbers[f.key] === "" ? NaN : Number(numbers[f.key])])) };
+    const patch = {
+      name,
+      country,
+      phoneCheckIn,
+      hoursOnly,
+      ...Object.fromEntries(
+        ALL_NUMBER_FIELDS.map((f) => [
+          f.key,
+          numbers[f.key] === "" ? NaN : Number(numbers[f.key]),
+        ]),
+      ),
+    };
     const r = await ctx.run(() => api.saveSettings(patch));
     setSaving(false);
     if (!r) return;
     ctx.notify("Saved. Kiosks pick it up within half a minute.");
     onSaved();
   };
-  const countries = COUNTRIES.some((c) => c.code === country) ? COUNTRIES : [...COUNTRIES, { code: country, name: country }];
+  const numberField = (f: { key: NumberKey; label: string; hint: string }) => (
+    <label key={f.key}>
+      {f.label}
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        maxLength={4}
+        value={numbers[f.key] ?? ""}
+        onChange={(e) =>
+          setNumbers({
+            ...numbers,
+            [f.key]: e.target.value.replace(/[^0-9]/g, ""),
+          })
+        }
+        required
+      />
+      <span className="muted small">
+        {LIMITS[f.key][0]} to {LIMITS[f.key][1]}. {f.hint}
+      </span>
+    </label>
+  );
+  const countries = COUNTRIES.some((c) => c.code === country)
+    ? COUNTRIES
+    : [...COUNTRIES, { code: country, name: country }];
 
   return (
     <form className="card settings" onSubmit={save}>
@@ -426,7 +663,13 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
       {!onBox && (
         <label>
           Name
-          <input type="text" value={name} maxLength={60} placeholder="Check-in" onChange={(e) => setName(e.target.value)} />
+          <input
+            type="text"
+            value={name}
+            maxLength={60}
+            placeholder="Check-in"
+            onChange={(e) => setName(e.target.value)}
+          />
         </label>
       )}
       <label>
@@ -439,31 +682,39 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
           ))}
         </select>
         <span className="muted small">
-          How numbers typed on the kiosk are read and shown.{state.countryFromVenue ? " It follows the venue's country in the box admin until you choose another here." : ""}
+          How numbers typed on the kiosk are read and shown.
+          {state.countryFromVenue
+            ? " It follows the venue's country in the box admin until you choose another here."
+            : ""}
         </span>
       </label>
-      {NUMBER_FIELDS.map((f) => (
-        <label key={f.key}>
-          {f.label}
-          <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={4} value={numbers[f.key] ?? ""} onChange={(e) => setNumbers({ ...numbers, [f.key]: e.target.value.replace(/[^0-9]/g, "") })} required />
-          <span className="muted small">
-            {LIMITS[f.key][0]} to {LIMITS[f.key][1]}. {f.hint}
-          </span>
-        </label>
-      ))}
+      {NUMBER_FIELDS.map((f) => numberField(f))}
       <label className="switch">
-        <input type="checkbox" checked={phoneCheckIn} onChange={(e) => setPhoneCheckIn(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={phoneCheckIn}
+          onChange={(e) => setPhoneCheckIn(e.target.checked)}
+        />
         <span>Phones can check in</span>
         <span className="muted small">
-          A patron on the venue's internet opens Check-in on their own phone and checks in there, so you don't need a kiosk. A phone on mobile data, or anywhere else, can't. Each phone gets only a few
-          check-ins a day.{!onBox && " This needs a Bar Games box: on its own, the app can't tell who is at the venue."}
+          A patron on the venue's internet opens Check-in on their own phone and
+          checks in there, so you don't need a kiosk. A phone on mobile data, or
+          anywhere else, can't. Each phone gets only a few check-ins a day.
+          {!onBox &&
+            " This needs a Bar Games box: on its own, the app can't tell who is at the venue."}
         </span>
       </label>
       <label className="switch">
-        <input type="checkbox" checked={hoursOnly} disabled={!phoneCheckIn} onChange={(e) => setHoursOnly(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={hoursOnly}
+          disabled={!phoneCheckIn}
+          onChange={(e) => setHoursOnly(e.target.checked)}
+        />
         <span>Phones only during opening hours</span>
         <span className="muted small">
-          Outside the venue's opening hours a phone can't check in. Kiosks always can.{" "}
+          Outside the venue's opening hours a phone can't check in. Kiosks
+          always can.{" "}
           {state.venueHours === "set"
             ? "The hours are the venue's business hours in the box admin under Venue, special dates included."
             : state.venueHours === "unset"
@@ -471,6 +722,11 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
               : "This needs box 0.35.0 or newer, which keeps the venue's business hours. Until then phones can check in at any time."}
         </span>
       </label>
+      {phoneCheckIn && hoursOnly && (
+        <div className="margins">
+          {MARGIN_FIELDS.map((f) => numberField(f))}
+        </div>
+      )}
       <button className="primary" disabled={saving}>
         {saving ? "Saving…" : "Save"}
       </button>
@@ -492,7 +748,9 @@ function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    ctx.notify("Exported. The file holds every member's full number and email: keep it somewhere safe.");
+    ctx.notify(
+      "Exported. The file holds every member's full number and email: keep it somewhere safe.",
+    );
   };
   return (
     <section className="card privacy">
@@ -500,34 +758,66 @@ function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
       {state.membersProblem && <p className="warn">{state.membersProblem}</p>}
       {!state.membersProblem && state.onBox && !onBoxMembers && (
         <p className="warn">
-          Members are kept by Check-in alone for now. To share them with the box's other apps, and to get PINs and phone links, allow Check-in under <strong>Settings → Members</strong> in the box admin (box
-          0.33.0 or newer). The members here move over by themselves.
+          Members are kept by Check-in alone for now. To share them with the
+          box's other apps, and to get PINs and phone links, allow Check-in
+          under <strong>Settings → Members</strong> in the box admin (box 0.33.0
+          or newer). The members here move over by themselves.
         </p>
       )}
       <ul>
         {onBoxMembers && (
           <li>
-            <strong>Members are kept by the box</strong>, so its other apps can greet a member by the name they chose. Those apps never get a number or an email. The box admin (Settings → Members) is where
-            staff add notes, tags and points, or block someone.
+            <strong>Members are kept by the box</strong>, so its other apps can
+            greet a member by the name they chose. Those apps never get a number
+            or an email. The box admin (Settings → Members) is where staff add
+            notes, tags and points, or block someone.
           </li>
         )}
         <li>
-          <strong>Numbers stay on {where} only.</strong> They're never sent anywhere else{state.onBox ? " (on the box, check-in has no internet access at all)" : ""}, and never to other apps or to Home Assistant, which only
-          hear “someone checked in”.
+          <strong>Numbers stay on {where} only.</strong> They're never sent
+          anywhere else
+          {state.onBox
+            ? " (on the box, check-in has no internet access at all)"
+            : ""}
+          , and never to other apps or to Home Assistant, which only hear
+          “someone checked in”.
         </li>
-        <li>Numbers are hidden except for the last four digits. “Show contact” shows one member's number (and email, if the box has one) for 20 seconds, and the server notes that it was shown.</li>
-        {onBoxMembers && <li>A member can choose a PIN at the kiosk so nobody else checks in with their number. “Clear PIN” is for a member who forgot theirs.</li>}
-        <li>“Delete” removes a member and all their visits, for anyone who asks.</li>
         <li>
-          Visits are deleted after {plural(state.settings.retentionDays, "day")}. Nobody is texted: check-in doesn't send messages.
+          Numbers are hidden except for the last four digits. “Show contact”
+          shows one member's number (and email, if the box has one) for 20
+          seconds, and the server notes that it was shown.
+        </li>
+        {onBoxMembers && (
+          <li>
+            A member can choose a PIN at the kiosk so nobody else checks in with
+            their number. “Clear PIN” is for a member who forgot theirs.
+          </li>
+        )}
+        <li>
+          “Delete” removes a member and all their visits, for anyone who asks.
+        </li>
+        <li>
+          Visits are deleted after {plural(state.settings.retentionDays, "day")}
+          . Nobody is texted: check-in doesn't send messages.
         </li>
       </ul>
       <p className="muted small">
-        Now: {plural(state.counts.members, "member")}, {plural(state.counts.visits, "visit")} kept, {plural(state.counts.kiosks, "kiosk")}.
+        Now: {plural(state.counts.members, "member")},{" "}
+        {plural(state.counts.visits, "visit")} kept,{" "}
+        {plural(state.counts.kiosks, "kiosk")}.
       </p>
       <div className="export">
-        <Confirm label="Export members (CSV)" question="The file will hold every member's full phone number and email. Export it?" yes="Yes, export" onYes={exportCsv} danger={false} />
-        <span className="muted small">For the owner: phone, email, names, first and last visit, visit count, points.</span>
+        <Confirm
+          label="Export members (CSV)"
+          question="The file will hold every member's full phone number and email. Export it?"
+          yes="Yes, export"
+          onYes={exportCsv}
+          danger={false}
+        />
+        <span className="muted small">
+          For the owner: phone, email, names, first and last visit, visit count,
+          points.
+        </span>
       </div>
     </section>
   );
@@ -537,17 +827,26 @@ function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
 function StaffPage({ staff }: { staff: Staff }) {
   const venue = useVenue();
   const [state, setState] = useState<AdminState | null>(null);
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
+    null,
+  );
   const [changed, setChanged] = useState(0);
 
-  const notify = useCallback<Notify>((text, error = false) => setNotice({ text, error }), []);
+  const notify = useCallback<Notify>(
+    (text, error = false) => setNotice({ text, error }),
+    [],
+  );
   const run = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
       try {
         return await fn();
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) staff.expired();
-        else notify(err instanceof Error ? err.message : "That didn't work.", true);
+        else
+          notify(
+            err instanceof Error ? err.message : "That didn't work.",
+            true,
+          );
         return undefined;
       }
     },
@@ -555,7 +854,11 @@ function StaffPage({ staff }: { staff: Staff }) {
   );
   const ctxRef = useRef<Ctx>({ staff, notify, run });
   ctxRef.current = { staff, notify, run };
-  const [ctx] = useState<Ctx>(() => ({ staff, notify: (t, e) => ctxRef.current.notify(t, e), run: (fn) => ctxRef.current.run(fn) }));
+  const [ctx] = useState<Ctx>(() => ({
+    staff,
+    notify: (t, e) => ctxRef.current.notify(t, e),
+    run: (fn) => ctxRef.current.run(fn),
+  }));
 
   const load = useCallback(async () => {
     const s = await run(api.state);
@@ -585,9 +888,16 @@ function StaffPage({ staff }: { staff: Staff }) {
         </nav>
       </header>
       {notice && (
-        <div className={`notice-bar${notice.error ? " is-error" : ""}`} role="status">
+        <div
+          className={`notice-bar${notice.error ? " is-error" : ""}`}
+          role="status"
+        >
           <span>{notice.text}</span>
-          <button className="link" onClick={() => setNotice(null)} aria-label="Dismiss">
+          <button
+            className="link"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss"
+          >
             ×
           </button>
         </div>
@@ -596,7 +906,15 @@ function StaffPage({ staff }: { staff: Staff }) {
         <TodayCard ctx={ctx} refreshKey={changed} />
         <MembersCard ctx={ctx} onChanged={() => setChanged((n) => n + 1)} />
         <KiosksCard ctx={ctx} />
-        {state && <SettingsCard key={JSON.stringify(state.settings)} ctx={ctx} state={state} onSaved={() => setChanged((n) => n + 1)} onBox={isOnBox(venue)} />}
+        {state && (
+          <SettingsCard
+            key={JSON.stringify(state.settings)}
+            ctx={ctx}
+            state={state}
+            onSaved={() => setChanged((n) => n + 1)}
+            onBox={isOnBox(venue)}
+          />
+        )}
         {state && <PrivacyCard ctx={ctx} state={state} />}
       </div>
     </>
@@ -613,7 +931,9 @@ export function AdminPage(): ReactNode {
           <BoxAdminLink ctx={venue} />
         </div>
       )}
-      <StaffGate title="Check-in: staff">{(staff) => <StaffPage staff={staff} />}</StaffGate>
+      <StaffGate title="Check-in: staff">
+        {(staff) => <StaffPage staff={staff} />}
+      </StaffGate>
     </div>
   );
 }

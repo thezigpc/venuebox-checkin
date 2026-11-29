@@ -42,12 +42,12 @@ export async function venueTimeZone(bg: BarGames): Promise<string | undefined> {
  * Whether the venue is open at `at`, by the business hours kept in the box admin under Venue
  * (SDK 0.24.0, box 0.35.0; special dates and "tonight: close later" included).
  * `open` is undefined when nobody can say: off a box, a box too old, hours or time zone not
- * set, or the box not answering. Then nothing is closed.
+ * set, or the box not answering. Then nothing is closed. `margin`: minutes early and late.
  */
-export async function venueOpen(bg: BarGames, at: number): Promise<{ hours: "set" | "unset" | "unsupported"; open?: boolean }> {
+export async function venueOpen(bg: BarGames, at: number, margin?: { before: number; after: number }): Promise<{ hours: "set" | "unset" | "unsupported"; open?: boolean }> {
   if (!bg.connected) return { hours: "unsupported" };
   try {
-    const s = openAt((await bg.venue()).venue, at);
+    const s = openAt((await bg.venue()).venue, at, margin);
     if (s.known) return { hours: "set", open: s.open };
     return { hours: s.why === "not-set" || s.why === "no-timezone" ? "unset" : "unsupported" };
   } catch {
