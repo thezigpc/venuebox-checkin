@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.2.0 (not released yet: built and tested on this PC, nothing pushed).** What changed from
+**0.2.0 (published 2026-11-29, not installed on a box yet).** What changed from
 0.1.0, all from SDK 0.20.0 to 0.22.1:
 - members live in the box's core when the venue allows it (`"members": { "manage": true }`),
   and the members 0.1.0 kept move there once;
@@ -256,8 +256,8 @@ first-name step is now pinned to the top).
 ## Container
 - Writes only under `/data`: `admin.json`, `settings.json`, `members.json`, `members-moved.json`,
   `visits.log`, `kiosks.json`.
-- The container test below was run on 0.1.0. The Dockerfile hasn't changed since; 0.2.0 hasn't
-  been built as an image yet.
+- The container test below was run on 0.1.0. The Dockerfile hasn't changed since; the 0.2.0
+  image was built by the workflow but hasn't been run as a container yet.
 - Multi-stage `Dockerfile`, `USER node`, `/data` chowned, `linux/amd64` via the workflow.
 - **Clean-checkout build and run on a Linux Docker host** (2026-11-26; `git archive` of commit
   2e04e82, a throwaway run, removed afterwards):
@@ -277,7 +277,9 @@ first-name step is now pinned to the top).
 - **0.1.0 is published** (2026-11-26): commit f2a89c6, "Publish image" run 45919756500, green
   in 40 s. An anonymous pull of 0.1.0 returned 200, so the package is public and a box can
   pull it.
-- **0.2.0 is not published.** It's in the working tree only: no commit, no push, no image.
+- **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
+  in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
+  `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
 - Not installed on any box yet. 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
   its own file), and the venue's OK under Settings → Members.
 
