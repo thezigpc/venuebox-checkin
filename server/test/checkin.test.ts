@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { AdminState, CheckInResponse, MemberSearch, RevealedPhone, Today } from "@checkin/shared";
+import type { AdminState, CheckInResponse, MemberSearch, RevealedContact, Today } from "@checkin/shared";
 import { CHECKINS_PER_MINUTE } from "../src/app.js";
 import type { CheckInHooks } from "../src/hooks.js";
 import { DAY, HOUR, json, startApp, type Screen, type TestApp } from "./helpers.js";
@@ -24,32 +24,39 @@ describe("checking in", () => {
 
   test("a first visit makes a member, stored in E.164, and offers the name step", async () => {
     const r = await json<Ok>(kiosk.checkIn(SAM));
-    assert.deepEqual({ ...r, nameToken: "" }, { ok: true, result: "welcome", firstVisit: true, visit: 1, firstName: "", nameToken: "" });
-    assert.ok(r.nameToken);
+    // Standalone there's no box to keep PINs or link phones.
+    assert.deepEqual({ ...r, token: "" }, { ok: true, result: "welcome", firstVisit: true, visit: 1, firstName: "", token: "", askName: true, canSetPin: false, canLinkPhone: false });
+    assert.ok(r.token);
     const m = await t.checkin.members.findByPhone("+18285550142");
     assert.ok(m);
     assert.equal(m.visitCount, 1);
     assert.equal(m.firstSeen, new Date(t.clock.now).toISOString());
-    assert.deepEqual(m.consent, { sms: { status: "none", at: null } });
+    assert.deepEqual(m.consent, { sms: { status: "none", at: null }, email: { status: "none", at: null } });
 
-    const named = await json<{ ok: boolean; firstName: string }>(kiosk.post("/api/kiosk/name", { nameToken: r.nameToken, firstName: " Sam " }));
+    const named = await json<{ ok: boolean; firstName: string }>(kiosk.post("/api/kiosk/name", { token: r.token, firstName: " Sam " }));
     assert.deepEqual(named, { ok: true, firstName: "Sam" });
     // The token worked once.
-    assert.equal((await kiosk.post("/api/kiosk/name", { nameToken: r.nameToken, firstName: "Mallory" })).status, 410);
+    assert.equal((await kiosk.post("/api/kiosk/name", { token: r.token, firstName: "Mallory" })).status, 410);
     assert.equal((await t.checkin.members.findByPhone("+18285550142"))?.firstName, "Sam");
   });
 
   test("the same number inside the window is the same visit", async () => {
     t.clock.now += 3 * HOUR + 59 * 60_000;
     const r = await json<Ok>(kiosk.checkIn("(828) 555-0142"));
-    assert.deepEqual(r, { ok: true, result: "already", firstVisit: false, visit: 1, firstName: "Sam" });
+    assert.deepEqual({ ...r, token: "" }, { ok: true, result: "already", firstVisit: false, visit: 1, firstName: "Sam", token: "", askName: false, canSetPin: false, canLinkPhone: false });
     assert.equal(t.checkin.visits.count(), 1);
   });
 
   test("after the window it's a new visit, with no name step", async () => {
     t.clock.now += 2 * 60_000; // 4 h 1 min after the first
     const r = await json<Ok>(kiosk.checkIn(SAM));
-    assert.deepEqual(r, { ok: true, result: "welcome", firstVisit: false, visit: 2, firstName: "Sam" });
+    assert.deepEqual({ ...r, token: "" }, { ok: true, result: "welcome", firstVisit: false, visit: 2, firstName: "Sam", token: "", askName: false, canSetPin: false, canLinkPhone: false });
+    // A returning member's token can't be used to rename them.
+    assert.equal((await kiosk.post("/api/kiosk/name", { token: r.token, firstName: "Mallory" })).status, 410);
+    // Standalone: no PINs, no phone links.
+    assert.equal((await kiosk.post("/api/kiosk/pin", { token: r.token, pin: "1234" })).status, 503);
+    assert.equal((await kiosk.post("/api/kiosk/link", { token: r.token })).status, 503);
+    assert.equal((await t.screen().post("/api/kiosk/pin", { token: r.token, pin: "1234" })).status, 403);
     assert.equal(t.checkin.visits.count(), 2);
     // The window runs from the latest visit, not the first.
     t.clock.now += 3 * HOUR;
@@ -87,19 +94,19 @@ describe("checking in", () => {
 
   test("a bad first name is refused; skipping it is fine", async () => {
     const r = await json<Ok>(kiosk.checkIn(ANA));
-    assert.equal((await kiosk.post("/api/kiosk/name", { nameToken: r.nameToken, firstName: "=HYPERLINK(1)" })).status, 400);
+    assert.equal((await kiosk.post("/api/kiosk/name", { token: r.token, firstName: "=HYPERLINK(1)" })).status, 400);
     assert.equal((await t.checkin.members.findByPhone("+18285550177"))?.firstName, "");
     // Still usable after a refused try.
-    assert.equal((await kiosk.post("/api/kiosk/name", { nameToken: r.nameToken, firstName: "Ana" })).status, 200);
+    assert.equal((await kiosk.post("/api/kiosk/name", { token: r.token, firstName: "Ana" })).status, 200);
   });
 
   test("a name token is tied to its kiosk and runs out", async () => {
     const other = await t.kiosk("Counter");
     const a = await json<Ok>(kiosk.checkIn("8285550101"));
-    assert.equal((await other.post("/api/kiosk/name", { nameToken: a.nameToken, firstName: "Eve" })).status, 410);
+    assert.equal((await other.post("/api/kiosk/name", { token: a.token, firstName: "Eve" })).status, 410);
     const b = await json<Ok>(kiosk.checkIn("8285550102"));
     t.clock.now += 6 * 60_000;
-    assert.equal((await kiosk.post("/api/kiosk/name", { nameToken: b.nameToken, firstName: "Late" })).status, 410);
+    assert.equal((await kiosk.post("/api/kiosk/name", { token: b.token, firstName: "Late" })).status, 410);
     assert.equal((await t.checkin.members.findByPhone("+18285550102"))?.firstName, "");
   });
 
@@ -129,10 +136,10 @@ describe("the staff page", () => {
     kiosk = await t.kiosk();
     token = await t.login();
     const sam = await json<Ok>(kiosk.checkIn(SAM));
-    await kiosk.post("/api/kiosk/name", { nameToken: sam.nameToken, firstName: "Sam" });
+    await kiosk.post("/api/kiosk/name", { token: sam.token, firstName: "Sam" });
     t.clock.now += 60_000;
     const ana = await json<Ok>(kiosk.checkIn(ANA));
-    await kiosk.post("/api/kiosk/name", { nameToken: ana.nameToken, firstName: "Ana" });
+    await kiosk.post("/api/kiosk/name", { token: ana.token, firstName: "Ana" });
     t.clock.now += 60_000;
     await kiosk.checkIn("8285559142"); // no name; also ends in 9142
   });
@@ -153,7 +160,7 @@ describe("the staff page", () => {
     const today = JSON.parse(text) as Today;
     assert.equal(today.count, 3);
     assert.deepEqual(today.checkIns.map((c) => c.firstName), ["", "Ana", "Sam"]);
-    assert.deepEqual(today.checkIns.map((c) => c.phoneMasked), ["(•••) •••-9142", "(•••) •••-0177", "(•••) •••-0142"]);
+    assert.deepEqual(today.checkIns.map((c) => c.contactMasked), ["(•••) •••-9142", "(•••) •••-0177", "(•••) •••-0142"]);
     assert.ok(today.checkIns.every((c) => c.firstVisit && c.visit === 1));
     assert.doesNotMatch(text, /828555|8285550142/);
     // 8 PM in New York: the day began at 4 AM local (the server's zone standalone).
@@ -185,8 +192,8 @@ describe("the staff page", () => {
   test("staff reveal one member's number on purpose", async () => {
     const [sam] = (await json<MemberSearch>(t.get("/api/admin/members?q=0142", token))).members;
     assert.equal((await t.send("POST", `/api/admin/members/${sam.id}/reveal`, {})).status, 401);
-    const r = await json<RevealedPhone>(t.send("POST", `/api/admin/members/${sam.id}/reveal`, {}, token));
-    assert.deepEqual(r, { phone: "(828) 555-0142", e164: "+18285550142" });
+    const r = await json<RevealedContact>(t.send("POST", `/api/admin/members/${sam.id}/reveal`, {}, token));
+    assert.deepEqual(r, { phone: "(828) 555-0142", e164: "+18285550142", email: "" });
     assert.equal((await t.send("POST", "/api/admin/members/ffffffffffffffff/reveal", {}, token)).status, 404);
   });
 
@@ -199,9 +206,9 @@ describe("the staff page", () => {
     assert.match(r.headers.get("content-disposition") ?? "", /attachment; filename="members-\d{4}-\d\d-\d\d\.csv"/);
     assert.equal(r.headers.get("cache-control"), "no-store");
     const lines = (await r.text()).trim().split("\r\n");
-    assert.equal(lines[0], "phone,first_name,first_seen,last_seen,visits,sms_consent");
+    assert.equal(lines[0], "phone,email,first_name,nickname,first_seen,last_seen,visits,points,sms_consent,email_consent");
     assert.equal(lines.length, 4);
-    assert.match(lines[1], /^\+18285550142,Sam,2026-11-27T01:00:00\.000Z,2026-11-27T01:00:00\.000Z,1,none$/);
+    assert.match(lines[1], /^\+18285550142,,Sam,,2026-11-27T01:00:00\.000Z,2026-11-27T01:00:00\.000Z,1,0,none,none$/);
   });
 
   test("delete a member: the member and their visits are gone", async () => {
@@ -227,6 +234,7 @@ describe("the staff page", () => {
     assert.deepEqual(s.settings, { name: "", repeatWindowHours: 4, country: "US", retentionDays: 365 });
     assert.deepEqual(s.counts, { members: 3, visits: 3, kiosks: 1 });
     assert.equal(s.onBox, false);
+    assert.deepEqual([s.members, s.membersProblem, s.countryFromVenue], ["local", null, false]);
     assert.equal((await t.send("PUT", "/api/admin/settings", { retentionDays: 3 }, token)).status, 400);
     assert.equal((await t.send("PUT", "/api/admin/settings", { country: "Narnia" }, token)).status, 400);
   });
@@ -279,7 +287,7 @@ describe("what's kept", () => {
     const t = await startApp();
     const kiosk = await t.kiosk("Door");
     const first = await json<Ok>(kiosk.checkIn(SAM));
-    await kiosk.post("/api/kiosk/name", { nameToken: first.nameToken, firstName: "Sam" });
+    await kiosk.post("/api/kiosk/name", { token: first.token, firstName: "Sam" });
     const cookie = kiosk.cookies.get("checkin_kiosk");
     const dataDir = t.dataDir;
     t.checkin.close();
@@ -289,7 +297,7 @@ describe("what's kept", () => {
       const screen = again.screen();
       screen.cookies.set("checkin_kiosk", cookie!);
       const r = await json<Ok>(screen.checkIn(SAM));
-      assert.deepEqual(r, { ok: true, result: "welcome", firstVisit: false, visit: 2, firstName: "Sam" });
+      assert.deepEqual({ ...r, token: "" }, { ok: true, result: "welcome", firstVisit: false, visit: 2, firstName: "Sam", token: "", askName: false, canSetPin: false, canLinkPhone: false });
       assert.equal(again.checkin.visits.count(), 2);
       for (const f of ["members.json", "visits.log", "kiosks.json", "settings.json"]) {
         if (f !== "settings.json") assert.ok(existsSync(path.join(dataDir, f)), f);

@@ -5,12 +5,14 @@
 // Staff:  /api/admin/*  behind the kit's admin sign-in (box staff sign-in, the box's password,
 //         or the app's own password standalone): today, members, kiosks, settings, export.
 //
-// Phone numbers are personal data. They are never logged and never sent in an event, and the
-// only response that carries a full one is the staff's "reveal" (and the owner's export).
+// Phone numbers and emails are personal data. They are never logged and never sent in an
+// event, and the only response that carries a full one is the staff's "reveal" (and the
+// owner's export).
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
+import { maskEmail } from "@bargames/sdk";
 import type { BarGames } from "@bargames/sdk/server";
 import { adminRouter, createAdminAuth, createJsonStore, log, serveSpa, type AdminAuth } from "@bargames/gamekit/server";
 import path from "node:path";
@@ -18,6 +20,8 @@ import {
   dayStart,
   DEFAULT_NAME,
   formatNational,
+  isCountry,
+  isPin,
   maskPhone,
   mergeSettings,
   settingsFromStored,
@@ -28,17 +32,17 @@ import {
   type MemberSearch,
   type NewKioskInvite,
   type PublicConfig,
-  type RevealedPhone,
+  type RevealedContact,
   type Settings,
   type StaffKiosk,
   type StaffMember,
   type Today,
 } from "@checkin/shared";
-import { CHECKED_IN_EVENT, venueName, venueTimeZone } from "./bargames.js";
-import { CheckInService } from "./checkin.js";
+import { CHECKED_IN_EVENT, venueCountry, venueName, venueTimeZone } from "./bargames.js";
+import { CheckInService, type CheckInRefusal } from "./checkin.js";
 import type { CheckInHooks } from "./hooks.js";
 import { KIOSK_COOKIE, KIOSK_COOKIE_MAX_AGE_S, KioskRegistry, readCookie, type Kiosk, type KioskInvite } from "./kiosks.js";
-import { JsonMemberStore, type Member, type MemberStore } from "./members.js";
+import { JsonMemberStore, MemberError, VenueMemberStore, type Member, type MemberStore } from "./members.js";
 import { WindowLimiter } from "./rateLimit.js";
 import { VisitLog } from "./visits.js";
 
@@ -55,13 +59,13 @@ export interface AppOptions {
   now?: () => number;
   /** How often old visits are swept out (default hourly). */
   sweepMs?: number;
-  /** SEAM (for later): rewards, a POS connector, SMS. Empty in 0.1.0. */
+  /** SEAM (for later): rewards, SMS. Empty for now. */
   hooks?: readonly CheckInHooks[];
 }
 
 export interface CheckInApp {
   app: express.Express;
-  members: MemberStore;
+  members: VenueMemberStore;
   visits: VisitLog;
   kiosks: KioskRegistry;
   auth: AdminAuth;
@@ -98,10 +102,12 @@ function csvCell(value: string | number): string {
 }
 
 export function membersCsv(members: readonly Member[]): string {
-  const rows = [["phone", "first_name", "first_seen", "last_seen", "visits", "sms_consent"].join(",")];
+  const rows = [["phone", "email", "first_name", "nickname", "first_seen", "last_seen", "visits", "points", "sms_consent", "email_consent"].join(",")];
   for (const m of members) {
     // The phone is E.164 ("+1828…"): digits after a +, so it can't be a formula; keep it as is.
-    rows.push([m.phone, csvCell(m.firstName), m.firstSeen, m.lastSeen, m.visitCount, m.consent.sms.status].join(","));
+    rows.push(
+      [m.phone ?? "", csvCell(m.email ?? ""), csvCell(m.firstName), csvCell(m.nickname ?? ""), m.firstSeen, m.lastSeen, m.visitCount, m.points, m.consent.sms.status, m.consent.email.status].join(","),
+    );
   }
   return rows.join("\r\n") + "\r\n";
 }
@@ -111,13 +117,27 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   const now = o.now ?? Date.now;
   const json = createJsonStore(o.dataDir);
 
-  let settings = settingsFromStored(await json.read(SETTINGS_FILE));
-  // All member storage is behind MemberStore (members.ts): this is the one place it's chosen.
-  const memberStore = new JsonMemberStore(json);
-  await memberStore.init();
-  const members: MemberStore = memberStore;
+  const storedSettings = await json.read(SETTINGS_FILE);
+  let settings = settingsFromStored(storedSettings);
+  // The country follows the venue's (SDK 0.20.0) until staff choose another one here.
+  let countryChosen = !!storedSettings && typeof storedSettings === "object" && "country" in storedSettings;
+  let countryOfVenue: string | undefined;
+  const refreshCountry = async () => {
+    const c = await venueCountry(bg);
+    countryOfVenue = c && isCountry(c) ? c : undefined;
+  };
+  await refreshCountry();
+  const followsVenue = () => !countryChosen && countryOfVenue !== undefined;
+  const effective = (): Settings => (followsVenue() ? { ...settings, country: countryOfVenue! } : settings);
+
   const visits = new VisitLog(o.dataDir);
   await visits.init();
+  // All member storage is behind MemberStore (members.ts): this is the one place it's chosen.
+  const localMembers = new JsonMemberStore(json);
+  await localMembers.init();
+  const memberStore = new VenueMemberStore({ local: localMembers, api: bg.members, connected: bg.connected, json, onMoved: (ids) => visits.remap(ids) });
+  await memberStore.init();
+  const members: MemberStore = memberStore;
   const kiosks = new KioskRegistry(json, now);
   await kiosks.init();
   const limiter = new WindowLimiter(now);
@@ -125,7 +145,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   const service = new CheckInService({
     members,
     visits,
-    settings: () => settings,
+    settings: effective,
     now,
     hooks: o.hooks ?? [],
     // No phone, no name: only what a counter needs.
@@ -153,6 +173,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   const sweeper = setInterval(() => {
     limiter.prune(CLAIM_WINDOW);
     service.prune();
+    void refreshCountry();
     void sweep().catch((err: unknown) => log.error("visits", "sweep failed", { err: String(err) }));
   }, o.sweepMs ?? 60 * MINUTE);
   sweeper.unref();
@@ -166,14 +187,29 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   const basePath = o.basePath ?? bg.basePath;
 
   // ----------------------------------------------------------------- kiosk identity
+  interface KioskRef {
+    id: string;
+    name: string;
+    /** One of the box's own screens, as opposed to a screen staff set up with a link or code. */
+    boxScreen: boolean;
+  }
+
+  /** The kiosk a screen became with a setup link or code (our signed cookie). */
+  const cookieKiosk = (req: Request): Kiosk | undefined => kiosks.verify(readCookie(req.headers.cookie, KIOSK_COOKIE));
+
   /**
    * The kiosk behind a request, or undefined. THE one place that decides "is this a kiosk".
-   * SEAM (for later): SDK 0.20.0 plans bg.screen(req) for the box's own screens (a gateway
-   * header, x-bargames-screen). A box screen staff ticked as a kiosk gets accepted here, with
-   * no cookie of ours.
+   * Two ways to be one:
+   *  - a screen plugged into the box (bg.screen, SDK 0.20.0): the box's own browser carries a
+   *    cookie only the gateway can read, so there is nothing to set up;
+   *  - any other screen (an iPad, a screen on an older box) that staff added with a one-time
+   *    link or code: our signed cookie.
    */
-  function isKiosk(req: Request): Kiosk | undefined {
-    return kiosks.verify(readCookie(req.headers.cookie, KIOSK_COOKIE));
+  function isKiosk(req: Request): KioskRef | undefined {
+    const screen = bg.screen(req);
+    if (screen) return { id: `screen:${screen.id}`, name: screen.name || "Box screen", boxScreen: true };
+    const k = cookieKiosk(req);
+    return k && { id: k.id, name: k.name, boxScreen: false };
   }
 
   /** The cookie's Path: the prefix the browser sees (the gateway strips it before us). */
@@ -188,14 +224,20 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     return `${KIOSK_COOKIE}=${value}; Path=${cookiePath(req)}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
   }
 
+  /** What staff lists show in place of a number or an email. */
+  const contactMasked = (m: Member): string => (m.phone ? maskPhone(m.phone) : m.email ? maskEmail(m.email) : "");
   const staffMember = (m: Member): StaffMember => ({
     id: m.id,
     firstName: m.firstName,
-    phoneMasked: maskPhone(m.phone),
+    ...(m.nickname ? { nickname: m.nickname } : {}),
+    contactMasked: contactMasked(m),
     firstSeen: m.firstSeen,
     lastSeen: m.lastSeen,
     visitCount: m.visitCount,
     smsConsent: m.consent.sms.status,
+    points: m.points,
+    hasPin: m.hasPin,
+    blocked: m.blocked,
   });
   const staffKiosk = (k: Kiosk): StaffKiosk => ({ id: k.id, name: k.name, createdAt: k.createdAt, lastCheckInAt: k.lastCheckInAt });
   const staffInvite = (i: KioskInvite) => ({ id: i.id, name: i.name, expiresAt: new Date(i.expiresAt).toISOString() });
@@ -233,11 +275,13 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     "/me",
     safe(async (req, res) => {
       const k = isKiosk(req);
+      const own = cookieKiosk(req);
       const had = readCookie(req.headers.cookie, KIOSK_COOKIE) !== undefined;
       // Renewed on each page load; a revoked or forged cookie is cleared.
-      if (k && req.query.renew === "1") res.append("Set-Cookie", kioskCookie(req, kiosks.cookieFor(k), KIOSK_COOKIE_MAX_AGE_S));
-      else if (!k && had) res.append("Set-Cookie", kioskCookie(req, "", 0));
-      const body: KioskState = { kiosk: k ? { name: k.name } : null, gameName: await displayName(), country: settings.country, build };
+      if (own && req.query.renew === "1") res.append("Set-Cookie", kioskCookie(req, kiosks.cookieFor(own), KIOSK_COOKIE_MAX_AGE_S));
+      else if (!own && had) res.append("Set-Cookie", kioskCookie(req, "", 0));
+      await refreshCountry();
+      const body: KioskState = { kiosk: k ? { name: k.name, boxScreen: k.boxScreen } : null, gameName: await displayName(), country: effective().country, build };
       res.json(body);
     }),
   );
@@ -258,11 +302,19 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       }
       log.info("kiosks", "kiosk set up", { kioskId: k.id, name: k.name });
       res.append("Set-Cookie", kioskCookie(req, kiosks.cookieFor(k), KIOSK_COOKIE_MAX_AGE_S));
-      res.json({ ok: true, kiosk: { name: k.name } });
+      res.json({ ok: true, kiosk: { name: k.name, boxScreen: false } });
     }),
   );
 
   const NOT_KIOSK: CheckInResponse = { ok: false, code: "not-kiosk", error: "This screen isn't set up as a check-in kiosk." };
+  const REFUSALS: Record<CheckInRefusal, [status: number, error: string]> = {
+    invalid: [400, "That doesn't look like a phone number. Check it and try again."],
+    "pin-needed": [401, "Enter your PIN."],
+    "pin-wrong": [403, "That PIN isn't right. Try again."],
+    "pin-locked": [429, "Too many wrong PINs. Wait 15 minutes, or ask a member of staff."],
+    // Not a word about why: that's between them and the staff.
+    blocked: [403, "Please see a member of staff."],
+  };
 
   kiosk.post(
     "/checkin",
@@ -274,31 +326,67 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
         return void res.status(429).json(body);
       }
       const typed = typeof req.body?.number === "string" ? req.body.number : "";
-      const r = await service.checkIn(typed, k.id);
+      const pin = isPin(req.body?.pin) ? req.body.pin : undefined;
+      let r;
+      try {
+        r = await service.checkIn(typed, k.id, pin);
+      } catch (err) {
+        // The box's members can't be reached, or the venue turned the app's access off.
+        log.error("checkin", "check-in failed", { err: String(err), kioskId: k.id });
+        const body: CheckInResponse = { ok: false, code: "unavailable", error: "Check-in isn't working right now. Please tell a member of staff." };
+        return void res.status(503).json(body);
+      }
       if (!r.ok) {
-        const body: CheckInResponse = { ok: false, code: "invalid", error: "That doesn't look like a phone number. Check it and try again." };
-        return void res.status(400).json(body);
+        const [status, error] = REFUSALS[r.reason];
+        if (r.reason === "pin-wrong" || r.reason === "pin-locked") log.info("checkin", "PIN refused", { reason: r.reason, kioskId: k.id });
+        const body: CheckInResponse = { ok: false, code: r.reason, error };
+        return void res.status(status).json(body);
       }
       if (r.result === "welcome") {
-        void kiosks.used(k.id).catch(() => undefined);
+        if (!k.boxScreen) void kiosks.used(k.id).catch(() => undefined);
         log.info("checkin", "checked in", { memberId: r.member.id, visit: r.visit, firstVisit: r.firstVisit, kioskId: k.id });
       }
+      const onBox = (await members.where().catch(() => "local")) === "box";
       // Only this patron's own first name and visit count go back to the screen.
-      const body: CheckInResponse = { ok: true, result: r.result, firstVisit: r.firstVisit, visit: r.visit, firstName: r.member.firstName, nameToken: r.nameToken };
+      const body: CheckInResponse = {
+        ok: true,
+        result: r.result,
+        firstVisit: r.firstVisit,
+        visit: r.visit,
+        firstName: r.member.firstName,
+        token: r.token,
+        askName: r.askName,
+        canSetPin: onBox && !r.member.hasPin,
+        canLinkPhone: onBox,
+      };
       res.json(body);
     }),
   );
 
-  kiosk.post(
-    "/name",
-    safe(async (req, res) => {
-      const k = isKiosk(req);
-      if (!k) return void res.status(403).json(NOT_KIOSK);
-      const r = await service.setFirstName(req.body?.nameToken, k.id, req.body?.firstName);
-      if (!r.ok) return void res.status(r.status).json({ ok: false, error: r.error });
-      res.json(r);
-    }),
-  );
+  /** What a kiosk does with the check-in it just made: each needs that check-in's token. */
+  const extra = (path: string, run: (k: KioskRef, body: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; error: string; status: number }>) =>
+    kiosk.post(
+      path,
+      safe(async (req, res) => {
+        const k = isKiosk(req);
+        if (!k) return void res.status(403).json(NOT_KIOSK);
+        const r = await run(k, (req.body ?? {}) as Record<string, unknown>);
+        if (!r.ok) return void res.status(r.status).json({ ok: false, error: r.error });
+        res.json(r);
+      }),
+    );
+
+  extra("/name", (k, body) => service.setFirstName(body.token, k.id, body.firstName));
+  extra("/pin", async (k, body) => {
+    const r = await service.setPin(body.token, k.id, body.pin);
+    if (r.ok) log.info("checkin", "PIN set", { kioskId: k.id });
+    return r;
+  });
+  extra("/link", (k, body) => service.phoneLink(body.token, k.id));
+  extra("/done", async (k, body) => {
+    service.finish(body.token, k.id);
+    return { ok: true };
+  });
 
   app.use("/api/kiosk", kiosk);
 
@@ -311,11 +399,14 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     safe(async (_req, res) => {
       const since = dayStart(now(), await venueTimeZone(bg));
       const list = visits.since(since).reverse();
+      const shown = list.slice(0, 500);
+      const who = await members.getMany([...new Set(shown.map((v) => v.memberId))]);
       const checkIns = [];
-      for (const v of list.slice(0, 500)) {
-        const m = await members.get(v.memberId);
+      for (const v of shown) {
+        // A member deleted since (here or in the box admin) is counted, not listed.
+        const m = who.get(v.memberId);
         if (!m) continue;
-        checkIns.push({ at: new Date(v.at).toISOString(), memberId: m.id, firstName: m.firstName, phoneMasked: maskPhone(m.phone), visit: v.n, firstVisit: v.n === 1 });
+        checkIns.push({ at: new Date(v.at).toISOString(), memberId: m.id, firstName: m.firstName, contactMasked: contactMasked(m), visit: v.n, firstVisit: v.n === 1 });
       }
       const body: Today = { since: new Date(since).toISOString(), count: list.length, checkIns };
       res.set("Cache-Control", "no-store");
@@ -342,10 +433,22 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     safe(async (req, res) => {
       const m = MEMBER_ID.test(String(req.params.id)) ? await members.get(String(req.params.id)) : undefined;
       if (!m) return void res.status(404).json({ ok: false, error: "That member is gone." });
-      log.info("privacy", "phone number revealed to staff", { memberId: m.id });
-      const body: RevealedPhone = { phone: formatNational(m.phone), e164: m.phone };
+      log.info("privacy", "contact revealed to staff", { memberId: m.id });
+      const body: RevealedContact = { phone: m.phone ? formatNational(m.phone) : "", e164: m.phone ?? "", email: m.email ?? "" };
       res.set("Cache-Control", "no-store");
       res.json(body);
+    }),
+  );
+
+  // A forgotten PIN: staff clear it (the member can set a new one at their next check-in).
+  admin.delete(
+    "/members/:id/pin",
+    safe(async (req, res) => {
+      const id = String(req.params.id);
+      if (!MEMBER_ID.test(id) || !(await members.get(id))) return void res.status(404).json({ ok: false, error: "That member is gone." });
+      await members.clearPin(id);
+      log.info("privacy", "PIN cleared by staff", { memberId: id });
+      res.json({ ok: true });
     }),
   );
 
@@ -420,10 +523,15 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   admin.get(
     "/state",
     safe(async (_req, res) => {
+      memberStore.refresh();
+      const membersProblem = await memberStore.problem();
       const body: AdminState = {
-        settings,
-        counts: { members: await members.count(), visits: visits.count(), kiosks: kiosks.list().length },
+        settings: effective(),
+        counts: { members: membersProblem ? 0 : await members.count(), visits: visits.count(), kiosks: kiosks.list().length },
         onBox: bg.connected,
+        members: membersProblem ? "box" : await members.where(),
+        membersProblem,
+        countryFromVenue: followsVenue(),
       };
       res.set("Cache-Control", "no-store");
       res.json(body);
@@ -436,11 +544,14 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       const r = mergeSettings(settings, req.body);
       if (!r.ok) return void res.status(400).json(r);
       settings = r.value;
-      await json.write(SETTINGS_FILE, settings);
+      // Choosing the venue's own country again means "follow the venue".
+      if (req.body?.country !== undefined) countryChosen = req.body.country !== countryOfVenue;
+      const { country: _country, ...rest } = settings;
+      await json.write(SETTINGS_FILE, countryChosen ? settings : rest);
       log.info("admin", "settings saved");
       // A shorter retention takes effect now, not at the next hourly sweep.
       await sweep();
-      res.json(r);
+      res.json({ ok: true, value: effective() });
     }),
   );
 
@@ -457,18 +568,19 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   app.use((err: unknown, _req: Request, res: Response, _next: (e?: unknown) => void) => {
     const status = (err as { status?: number; statusCode?: number }).status ?? (err as { statusCode?: number }).statusCode ?? 500;
     // Never the request body: it may hold a phone number.
+    if (err instanceof MemberError && err.status === 503 && !res.headersSent) return void res.status(503).json({ ok: false, error: err.message });
     if (status >= 500) log.error("http", "request failed", { err: String(err) });
     if (!res.headersSent) res.status(status).json({ ok: false, error: status === 404 ? "Not found." : status === 400 ? "That request didn't make sense." : "Something went wrong." });
   });
 
   return {
     app,
-    members,
+    members: memberStore,
     visits,
     kiosks,
     auth,
     limiter,
-    getSettings: () => settings,
+    getSettings: effective,
     sweep,
     close: () => {
       clearInterval(sweeper);

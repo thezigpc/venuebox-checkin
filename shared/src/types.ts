@@ -1,5 +1,5 @@
-// What travels between the server and the pages. Full phone numbers appear in exactly one
-// place: RevealedPhone, which staff ask for on purpose.
+// What travels between the server and the pages. Full phone numbers and emails appear in
+// exactly one place: RevealedContact, which staff ask for on purpose.
 
 import type { Settings } from "./settings.js";
 
@@ -9,7 +9,7 @@ export interface PublicConfig {
 
 /** What a screen learns about itself. `kiosk` is null on a screen that isn't set up. */
 export interface KioskState {
-  kiosk: { name: string } | null;
+  kiosk: { name: string; /** One of the box's own screens: trusted with no setup code. */ boxScreen: boolean } | null;
   gameName: string;
   country: string;
   /** The client build the server is serving: a kiosk left on for weeks reloads when it changes. */
@@ -25,16 +25,28 @@ export type CheckInResponse =
       /** Which visit this is for the member (1 on the first). */
       visit: number;
       firstName: string;
-      /** First visit only: lets this kiosk add the first name, once, for a few minutes. */
-      nameToken?: string;
+      /** Lets this kiosk finish this check-in for a few minutes: the name, a PIN, a phone link. */
+      token: string;
+      /** A brand-new member: ask their first name (once). */
+      askName: boolean;
+      /** The member has no PIN and the box keeps PINs: offer to set one. */
+      canSetPin: boolean;
+      /** The box can link the patron's phone to them (a QR to scan). */
+      canLinkPhone: boolean;
     }
-  | { ok: false; code?: "invalid" | "not-kiosk" | "slow-down"; error: string };
+  | {
+      ok: false;
+      /** "pin-needed": ask for the member's PIN and send the number again with it. */
+      code?: "invalid" | "not-kiosk" | "slow-down" | "pin-needed" | "pin-wrong" | "pin-locked" | "blocked" | "unavailable";
+      error: string;
+    };
 
 export interface StaffCheckIn {
   at: string;
   memberId: string;
   firstName: string;
-  phoneMasked: string;
+  /** The masked phone, or the masked email of a member with no phone. */
+  contactMasked: string;
   visit: number;
   firstVisit: boolean;
 }
@@ -46,16 +58,20 @@ export interface Today {
   checkIns: StaffCheckIn[];
 }
 
-export type SmsConsent = "none" | "pending" | "yes";
+export type ContactConsent = "none" | "pending" | "yes";
 
 export interface StaffMember {
   id: string;
   firstName: string;
-  phoneMasked: string;
+  nickname?: string;
+  contactMasked: string;
   firstSeen: string;
   lastSeen: string;
   visitCount: number;
-  smsConsent: SmsConsent;
+  smsConsent: ContactConsent;
+  points: number;
+  hasPin: boolean;
+  blocked: boolean;
 }
 
 export interface MemberSearch {
@@ -63,9 +79,11 @@ export interface MemberSearch {
   members: StaffMember[];
 }
 
-export interface RevealedPhone {
+export interface RevealedContact {
+  /** The number as people write it; "" for a member with only an email. */
   phone: string;
   e164: string;
+  email: string;
 }
 
 export interface StaffKiosk {
@@ -99,4 +117,10 @@ export interface AdminState {
   settings: Settings;
   counts: { members: number; visits: number; kiosks: number };
   onBox: boolean;
+  /** Where members are kept: the box (shared with every app) or this app's own file. */
+  members: "box" | "local";
+  /** Set when members can't be reached (the venue turned the app's access off). */
+  membersProblem: string | null;
+  /** The venue's country from the box, when the country setting follows it. */
+  countryFromVenue: boolean;
 }

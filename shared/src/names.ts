@@ -14,3 +14,8 @@ export function cleanFirstName(raw: unknown): NameResult {
   if (!/^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u.test(name)) return { ok: false, error: "Use letters only for the name." };
   return { ok: true, value: name };
 }
+
+/** A member's PIN: 4 to 8 digits (the box's rule). */
+export const MIN_PIN = 4;
+export const MAX_PIN = 8;
+export const isPin = (v: unknown): v is string => typeof v === "string" && /^\d{4,8}$/.test(v);

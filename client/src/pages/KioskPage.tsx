@@ -6,31 +6,57 @@
 // is left for the next: the number is cleared on every reset and after 30 s with no taps, and
 // nothing is kept in the browser's storage.
 //
-// Only a screen staff set up as a kiosk gets the keypad (see server/src/kiosks.ts). Any other
-// screen says so, and offers staff a place to type a kiosk's setup code.
+// Only a kiosk gets the keypad: a screen plugged into the box, or a screen staff set up with a
+// link or code (see isKiosk in server/src/app.ts). Any other screen says so, and offers staff
+// a place to type a kiosk's setup code.
+//
+// On a box that keeps the members, a member may have a PIN (asked for after the number), and
+// the welcome offers two things: set a PIN, and link their phone (a QR to scan).
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { isOnBox, markSharedScreen } from "@bargames/sdk/client";
-import { formatTyping, MAX_FIRST_NAME, MAX_TYPED_DIGITS, parsePhone, type CheckInResponse, type KioskState } from "@checkin/shared";
+import { formatTyping, isPin, MAX_FIRST_NAME, MAX_PIN, MAX_TYPED_DIGITS, MIN_PIN, parsePhone, type CheckInResponse, type KioskState } from "@checkin/shared";
 import { ApiError, kioskApi } from "../api";
+import { Qr } from "../Qr";
 import { useVenue } from "../useVenue";
 
 /** The number is cleared after this long with no taps. */
 const IDLE_MS = 30_000;
-/** The welcome stays up this long. */
+/** The welcome stays up this long; longer when it offers something to tap. */
 const WELCOME_MS = 5_000;
+const WELCOME_WITH_OFFERS_MS = 9_000;
 const POLL_MS = 30_000;
 const SETUP_CODE_DIGITS = 8;
 
-type Welcome = { result: "welcome" | "already"; firstVisit: boolean; visit: number; firstName: string };
+type Welcome = {
+  result: "welcome" | "already";
+  firstVisit: boolean;
+  visit: number;
+  firstName: string;
+  /** This check-in's token: what the offers below are allowed with. */
+  token: string;
+  canSetPin: boolean;
+  canLinkPhone: boolean;
+  /** A line under the greeting ("Your PIN is saved"). */
+  note?: string;
+};
 type Phase =
   | { kind: "loading" }
   | { kind: "offline" }
   | { kind: "not-kiosk"; message?: string }
   | { kind: "setup" }
   | { kind: "keypad" }
-  | { kind: "name"; nameToken: string; welcome: Welcome }
-  | { kind: "welcome"; welcome: Welcome };
+  /** The member has a PIN: the number waits here (in memory only) while they type it. */
+  | { kind: "pin"; number: string }
+  | { kind: "name"; welcome: Welcome }
+  | { kind: "welcome"; welcome: Welcome }
+  /** Choosing a PIN: typed twice. */
+  | { kind: "newpin"; welcome: Welcome; first?: string }
+  | { kind: "link"; welcome: Welcome; url: string };
+
+const PIN_PHASES = ["pin", "newpin"];
+/** Phases that belong to one patron: all of them end at an empty keypad. */
+const PATRON_PHASES = ["keypad", "pin", "name", "welcome", "newpin", "link"];
 
 function Keypad({ onDigit, onDelete, onClear, disabled }: { onDigit: (d: string) => void; onDelete: () => void; onClear: () => void; disabled?: boolean }) {
   return (
@@ -89,6 +115,7 @@ export function KioskPage() {
   const [digits, setDigits] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
+  const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const lastTap = useRef(Date.now());
@@ -107,12 +134,16 @@ export function KioskPage() {
 
   /** Back to an empty keypad, for the next person. */
   const reset = useCallback(() => {
+    // The check-in is over: its token stops working, so the next person can't use it.
+    const p = phaseRef.current;
+    if ("welcome" in p) void kioskApi.done(p.welcome.token).catch(() => undefined);
     setDigits("");
     setName("");
     setCode("");
+    setPin("");
     setError("");
     setBusy(false);
-    setPhase((p) => (p.kind === "name" || p.kind === "welcome" || p.kind === "keypad" ? { kind: "keypad" } : p.kind === "setup" ? { kind: "not-kiosk" } : p));
+    setPhase((p) => (PATRON_PHASES.includes(p.kind) ? { kind: "keypad" } : p.kind === "setup" ? { kind: "not-kiosk" } : p));
   }, []);
 
   /** Asks the server what this screen is. Leaves a patron mid-check-in alone. */
@@ -173,7 +204,7 @@ export function KioskPage() {
     const timer = setInterval(() => {
       if (Date.now() - lastTap.current < IDLE_MS) return;
       const p = phaseRef.current;
-      if (p.kind === "name" || p.kind === "setup" || (p.kind === "keypad" && digitsRef.current)) reset();
+      if (["name", "setup", "pin", "newpin", "link"].includes(p.kind) || (p.kind === "keypad" && digitsRef.current)) reset();
     }, 1000);
     return () => {
       window.removeEventListener("pointerdown", tap, true);
@@ -185,51 +216,105 @@ export function KioskPage() {
   // The welcome clears itself.
   useEffect(() => {
     if (phase.kind !== "welcome") return;
-    const t = setTimeout(reset, WELCOME_MS);
+    const offers = phase.welcome.canSetPin || phase.welcome.canLinkPhone;
+    const t = setTimeout(reset, offers ? WELCOME_WITH_OFFERS_MS : WELCOME_MS);
     return () => clearTimeout(t);
   }, [phase, reset]);
 
   const typeDigit = useCallback((d: string) => {
     setError("");
-    if (phaseRef.current.kind === "setup") setCode((c) => (c.length < SETUP_CODE_DIGITS ? c + d : c));
+    const kind = phaseRef.current.kind;
+    if (kind === "setup") setCode((c) => (c.length < SETUP_CODE_DIGITS ? c + d : c));
+    else if (PIN_PHASES.includes(kind)) setPin((v) => (v.length < MAX_PIN ? v + d : v));
     else setDigits((n) => (n.length < MAX_TYPED_DIGITS ? n + d : n));
   }, []);
   const deleteDigit = useCallback(() => {
     setError("");
-    if (phaseRef.current.kind === "setup") setCode((c) => c.slice(0, -1));
+    const kind = phaseRef.current.kind;
+    if (kind === "setup") setCode((c) => c.slice(0, -1));
+    else if (PIN_PHASES.includes(kind)) setPin((v) => v.slice(0, -1));
     else setDigits((n) => n.slice(0, -1));
   }, []);
   const clearDigits = useCallback(() => {
     setError("");
     setCode("");
-    setDigits("");
+    setPin("");
+    if (!PIN_PHASES.includes(phaseRef.current.kind)) setDigits("");
   }, []);
 
-  const checkIn = useCallback(async () => {
-    const number = digitsRef.current;
+  /** Checks the typed number in; `withPin` when the member's PIN was just typed. */
+  const checkIn = useCallback(async (withPin?: string) => {
+    const p = phaseRef.current;
+    const number = p.kind === "pin" ? p.number : digitsRef.current;
     if (!number) return;
     setBusy(true);
     setError("");
     let r: CheckInResponse;
     try {
-      r = await kioskApi.checkIn(number);
+      r = await kioskApi.checkIn(number, withPin);
     } catch {
       setBusy(false);
       return setError("Can't reach the server right now. Try again in a moment.");
     }
     setBusy(false);
+    setPin("");
     if (!r.ok) {
       if (r.code === "not-kiosk") {
         setDigits("");
         return setPhase({ kind: "not-kiosk" });
+      }
+      if (r.code === "pin-needed") {
+        // The number leaves the screen; it's held only until the PIN is typed.
+        setDigits("");
+        return setPhase({ kind: "pin", number });
       }
       return setError(r.error);
     }
     // The number is done with: off the screen and out of memory.
     setDigits("");
     setName("");
-    const welcome: Welcome = { result: r.result, firstVisit: r.firstVisit, visit: r.visit, firstName: r.firstName };
-    setPhase(r.nameToken ? { kind: "name", nameToken: r.nameToken, welcome } : { kind: "welcome", welcome });
+    const welcome: Welcome = { result: r.result, firstVisit: r.firstVisit, visit: r.visit, firstName: r.firstName, token: r.token, canSetPin: r.canSetPin, canLinkPhone: r.canLinkPhone };
+    setPhase(r.askName ? { kind: "name", welcome } : { kind: "welcome", welcome });
+  }, []);
+
+  /** Choosing a PIN: the first time it's remembered, the second time it has to match. */
+  const choosePin = useCallback(async () => {
+    const p = phaseRef.current;
+    if (p.kind !== "newpin" || !isPin(pin)) return;
+    if (p.first === undefined) {
+      setPin("");
+      return setPhase({ ...p, first: pin });
+    }
+    if (p.first !== pin) {
+      setPin("");
+      setError("Those two didn't match. Start again.");
+      return setPhase({ kind: "newpin", welcome: p.welcome });
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await kioskApi.setPin(p.welcome.token, pin);
+      setPhase({ kind: "welcome", welcome: { ...p.welcome, canSetPin: false, note: "Your PIN is saved. You'll need it next time." } });
+    } catch (err) {
+      setPhase({ kind: "welcome", welcome: { ...p.welcome, canSetPin: false, note: err instanceof ApiError && err.status ? err.message : "The PIN couldn't be saved. Try next time." } });
+    } finally {
+      setPin("");
+      setBusy(false);
+    }
+  }, [pin]);
+
+  const linkPhone = useCallback(async () => {
+    const p = phaseRef.current;
+    if (p.kind !== "welcome") return;
+    setBusy(true);
+    try {
+      const r = await kioskApi.link(p.welcome.token);
+      setPhase({ kind: "link", welcome: p.welcome, url: r.url });
+    } catch (err) {
+      setPhase({ kind: "welcome", welcome: { ...p.welcome, canLinkPhone: false, note: err instanceof ApiError && err.status ? err.message : "Linking a phone isn't available right now." } });
+    } finally {
+      setBusy(false);
+    }
   }, []);
 
   const claimCode = useCallback(async () => {
@@ -250,7 +335,7 @@ export function KioskPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const p = phaseRef.current;
-      if ((p.kind !== "keypad" && p.kind !== "setup") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!["keypad", "setup", "pin", "newpin"].includes(p.kind) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (/^[0-9]$/.test(e.key)) typeDigit(e.key);
       else if (e.key === "Backspace") deleteDigit();
       else if (e.key === "Escape") clearDigits();
@@ -270,7 +355,7 @@ export function KioskPage() {
     setBusy(true);
     setError("");
     try {
-      const r = await kioskApi.name(phase.nameToken, typed);
+      const r = await kioskApi.name(phase.welcome.token, typed);
       setName("");
       setPhase({ kind: "welcome", welcome: { ...phase.welcome, firstName: r.firstName } });
     } catch (err) {
@@ -387,16 +472,74 @@ export function KioskPage() {
     );
   }
 
-  if (phase.kind === "welcome") {
-    const g = greeting(phase.welcome);
+  if (phase.kind === "pin" || phase.kind === "newpin") {
+    const choosing = phase.kind === "newpin";
+    const again = choosing && phase.first !== undefined;
     return (
-      <button type="button" className="kiosk k-center k-welcome" onClick={reset} aria-label="Done">
+      <div className="kiosk k-split">
+        <div className="k-side">
+          {brand}
+          <h1>{!choosing ? "Enter your PIN" : again ? "Type it once more" : "Choose a PIN"}</h1>
+          <p className="k-sub">{choosing ? `${MIN_PIN} to ${MAX_PIN} digits. Nobody can check in as you without it.` : "This number has a PIN."}</p>
+          <div className="k-number k-pin" aria-live="polite" aria-label={`${pin.length} digits typed`}>
+            {pin ? "•".repeat(pin.length) : <span className="k-placeholder">PIN</span>}
+          </div>
+          <p className="k-error" role="alert">
+            {error}
+          </p>
+          <button type="button" className="k-button go" disabled={busy || !isPin(pin)} onClick={() => void (choosing ? choosePin() : checkIn(pin))}>
+            {busy ? "One moment…" : !choosing ? "Check in" : again ? "Save my PIN" : "Next"}
+          </button>
+          <button type="button" className="k-link" onClick={choosing ? () => (setPin(""), setError(""), setPhase({ kind: "welcome", welcome: phase.welcome })) : reset}>
+            Cancel
+          </button>
+          {!choosing && <p className="k-fine">Forgotten it? Ask our staff.</p>}
+        </div>
+        <Keypad onDigit={typeDigit} onDelete={deleteDigit} onClear={clearDigits} disabled={busy} />
+      </div>
+    );
+  }
+
+  if (phase.kind === "link") {
+    return (
+      <div className="kiosk k-center k-linkphone">
+        <h1>Scan this with your phone's camera</h1>
+        <Qr url={phase.url} className="k-qr" />
+        <p className="k-sub">Your phone will be yours here: games and apps will know you. The code works once.</p>
+        <button type="button" className="k-button go" onClick={reset}>
+          Done
+        </button>
+      </div>
+    );
+  }
+
+  if (phase.kind === "welcome") {
+    const w = phase.welcome;
+    const g = greeting(w);
+    return (
+      <div className="kiosk k-center k-welcome">
         <div className="k-check" aria-hidden="true">
           ✓
         </div>
         <h1>{g.title}</h1>
         <p className="k-visit">{g.line}</p>
-      </button>
+        {w.note && <p className="k-sub">{w.note}</p>}
+        <div className="k-row k-offers">
+          {w.canLinkPhone && (
+            <button type="button" className="k-button k-quiet" disabled={busy} onClick={() => void linkPhone()}>
+              Link my phone
+            </button>
+          )}
+          {w.canSetPin && (
+            <button type="button" className="k-button k-quiet" disabled={busy} onClick={() => (setPin(""), setError(""), setPhase({ kind: "newpin", welcome: w }))}>
+              Set a PIN
+            </button>
+          )}
+          <button type="button" className="k-button go" onClick={reset}>
+            Done
+          </button>
+        </div>
+      </div>
     );
   }
 

@@ -105,8 +105,8 @@ describe("on a box", () => {
     await kiosk.post("/api/kiosk/claim", { code: invite.code });
     core.events.length = 0;
 
-    const first = await json<{ nameToken: string }>(kiosk.checkIn("8285550142"));
-    await kiosk.post("/api/kiosk/name", { nameToken: first.nameToken, firstName: "Sam" });
+    const first = await json<{ token: string }>(kiosk.checkIn("8285550142"));
+    await kiosk.post("/api/kiosk/name", { token: first.token, firstName: "Sam" });
     await kiosk.checkIn("8285550142"); // already checked in: no event
     t.clock.now += 5 * HOUR;
     await kiosk.checkIn("8285550142");
@@ -116,8 +116,8 @@ describe("on a box", () => {
     assert.deepEqual(
       core.events.map((e) => ({ type: e.type, data: e.data })),
       [
-        { type: "x-checkin-checked-in", data: { visit: 1, firstVisit: true } },
-        { type: "x-checkin-checked-in", data: { visit: 2, firstVisit: false } },
+        { type: "checked_in", data: { visit: 1, firstVisit: true } },
+        { type: "checked_in", data: { visit: 2, firstVisit: false } },
       ],
     );
     const sent = JSON.stringify(core.events);

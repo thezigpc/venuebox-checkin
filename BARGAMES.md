@@ -1,21 +1,35 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.19.0, game kit 0.10.6 (0.1.0).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.22.1, game kit 0.10.6 (0.2.0).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
-box's screens, staff sign-in through the box and the box's admin password.
+box's screens, the box's members, staff sign-in through the box and the box's admin password.
+
+**0.2.0 (not released yet: built and tested on this PC, nothing pushed).** What changed from
+0.1.0, all from SDK 0.20.0 to 0.22.1:
+- members live in the box's core when the venue allows it (`"members": { "manage": true }`),
+  and the members 0.1.0 kept move there once;
+- a member's PIN, a phone link (QR) after a check-in, blocked members;
+- a screen plugged into the box is a kiosk with no setup code (`bg.screen(req)`);
+- `"kiosk": true`, `"onSite": true`, the standard `checked_in` event, the venue's country.
 
 ## Manifest
 `bargames.json`: id `checkin`, `kind: "app"`, port 3016, `routing.basePath: true`.
 - **Routes:** `table` `/kiosk` (the check-in screen), `admin` `/admin` (the staff page),
   `player` `/` (a short "check in on the kiosk" page, so a phone that lands there isn't lost).
-- **Events:** `x-checkin-checked-in`. **Commands:** none.
+- **Events:** `checked_in`. **Commands:** none.
+- **`"kiosk": true`:** the box offers `/kiosk` only for touch screens, never as what idle TVs show.
+- **`"onSite": true`:** the gateway refuses the app for anyone away from the venue, even in
+  open mode (staff still get in). Checked on the mock box: `/__bargames/dev/off-site`, then
+  `/checkin/kiosk` answers 403.
+- **`"members": { "manage": true }`:** the box's members, once the venue allows it under
+  Settings → Members.
 - **Other:** `network.internet: false` (nothing leaves the box), `env.DATA_DIR=/data`, memory `256m`.
 
 `npx bargames validate .` passes, with the expected "not pinned by digest" warning.
 
 ## `npx bargames check` (mock box `--base /checkin`, server on spare port 3116)
 ```
-checkin@0.1.0 · level 2 · http://127.0.0.1:3116
+checkin@0.2.0 · level 2 · http://127.0.0.1:3116
 ✓ health /health → 200
 ✓ /__bargames/venue.json returns the box's branding ("Check-in (mock)")
 ✓ /__bargames/theme.css served
@@ -28,7 +42,7 @@ On Windows with Node 24, the CLI then prints the known libuv `Assertion failed �
 line as it exits, after the result.
 
 ## Event
-**`x-checkin-checked-in`** is sent on every new visit (`server/src/app.ts`, the `onVisit`
+**`checked_in`** (a standard event since SDK 0.20.0; 0.1.0 sent `x-checkin-checked-in`) is sent on every new visit (`server/src/app.ts`, the `onVisit`
 callback given to `CheckInService`). No room and no session kind. Its `data` is
 `{ visit, firstVisit }`:
 - `visit`: which visit this is for the member (1 on the first);
@@ -38,12 +52,20 @@ It carries no phone number, no name and no member id. A repeat inside the window
 already checked in") sends nothing. A test reads everything sent to the fake core and checks
 it for digits of the number and for the name.
 
-The brief asked for `checked_in`; custom events must start with `x-`. GameBroker plans
-`checked_in` as a standard event in SDK 0.20.0, and the constant (`CHECKED_IN_EVENT` in
-`server/src/bargames.ts`) changes then.
+The constant is `CHECKED_IN_EVENT` in `server/src/bargames.ts`. POS connectors don't use this
+event: they hear `visit` on their own stream from core, which `bg.members.recordVisit` causes.
 
 ## Only kiosks can check people in
-The pages are public, so a screen has to be made a kiosk by staff (`server/src/kiosks.ts`).
+`isKiosk(req)` in `server/src/app.ts` is the one place that decides. There are two ways to be one.
+
+**1. A screen plugged into the box** (`bg.screen(req)`, box 0.31.0). The box's own browser
+carries a cookie only the gateway can read; the gateway sends `x-bargames-screen`. Nothing to
+set up, no cookie of ours, and it survives box updates. Any box screen showing `/kiosk` counts
+(the box only offers it for touch screens). The same headers without the gateway's
+`x-bargames-via`, or standalone, make nobody a kiosk (tested).
+
+**2. Any other screen** (an iPad, a PC, a screen on a box older than 0.31.0): staff add it by
+hand (`server/src/kiosks.ts`).
 - **Add a kiosk** (staff page) makes a one-time invite, good for 15 minutes:
   - a link, `/kiosk?setup=<32 random bytes>`, shown with a QR code;
   - the same thing as an 8-digit code, to type on a screen that can't open a link.
@@ -62,14 +84,41 @@ The pages are public, so a screen has to be made a kiosk by staff (`server/src/k
   venue's Wi-Fi, doesn't make a screen a kiosk (tested).
 - **Limits:** 8 wrong links or codes per address, and 40 in all, per 10 minutes; 30 check-ins
   per kiosk per minute. Addresses come from `bg.clientIp`.
-- `isKiosk(req)` in `server/src/app.ts` is the one place that decides, so the box's screen
-  header (see SDK requests) slots in there.
 
-**The box's own touch screen:** the box casts `/kiosk` with no query, so the link can't reach
-it. Staff show Check-in on that screen from the TVs page, tap "Enter setup code" on it and
-type the code. Per GameBroker, the screen's Chromium profile is lost whenever the broker
-container is recreated (every box update), so the code has to be typed again after an update
-until SDK 0.20.0's `bg.screen(req)`. An iPad or PC keeps its cookie.
+`"onSite": true` is a second fence in front of both: away from the venue the gateway answers
+403 before the app hears anything.
+
+## Members
+All member storage is behind `MemberStore` (`server/src/members.ts`). `VenueMemberStore` picks:
+- **The box's members** (`CoreMemberStore`, `bg.members`) when `bg.members.access()` says
+  `manage`. Every app on the box then sees the same people (`bg.member(req)`: a display name,
+  never a number).
+- **This app's own file** (`JsonMemberStore`, `/data/members.json`) standalone, on a box before
+  0.33.0, and until the venue says yes. No PINs, points or phone links there.
+- **The move:** the first time the box says yes, the local members go over with
+  `bg.members.import` (ids kept where the box can; a number the box already has is merged). The
+  app checks every one arrived, rewrites its visit log for any id that changed, empties
+  `members.json` and writes `members-moved.json`. Asked again every 20 s, so approving in the box
+  admin takes effect without a restart.
+- **No way back by itself:** if the venue later turns access off, check-ins answer 503
+  ("Check-in isn't working right now") and the staff page says where to turn it on. Falling
+  back to the file would let someone in without the PIN the box holds.
+- **PINs** (4 to 8 digits; the box checks them and locks after 5 wrong tries for 15 minutes):
+  - A member with a PIN is asked for it after the number. Until it's right the kiosk says
+    nothing about them, not even "already checked in".
+  - The welcome offers **Set a PIN** to a member with none (typed twice). Changing one isn't
+    offered; staff **Clear PIN** on the staff page (`clearPin` with `override`), or in the box admin.
+- **Link my phone:** the welcome offers a QR of `bg.members.linkUrl(id)` (once, 10 minutes). It's
+  shown only when the patron asks, so it isn't on screen for the next person.
+- **One token per check-in** (`server/src/checkin.ts`): the first name, the PIN and the link are
+  allowed only with it, only on the kiosk that made the check-in, for 5 minutes, and it's
+  dropped when the welcome closes.
+- **Blocked** (in the box admin): the kiosk says "Please see a member of staff", with no reason
+  and no visit.
+- **Email-only members** (made elsewhere) show masked in the staff lists (`r•••@example.com`).
+  The kiosk checks in by phone number only.
+- **Not used here yet:** points (`award`), nickname and handle editing, tags, birthday, SMS and
+  email consent. Staff do those in the box admin.
 
 ## The kiosk screen (`/kiosk`): step 7 checklist
 - [x] The URL alone shows the screen: the keypad on a kiosk, the "isn't set up" message
@@ -106,7 +155,8 @@ until SDK 0.20.0's `bg.screen(req)`. An iPad or PC keeps its cookie.
   doesn't call `tableMode()`, which would hide the pointer on a counter PC.
 
 ## Check-in rules
-- Numbers are read with the venue's country setting (libphonenumber-js) and stored in E.164.
+- Numbers are read with the country setting (libphonenumber-js) and stored in E.164. The
+  setting follows `ctx.venue.country` until staff choose another one on the staff page.
 - The same number inside the repeat window (default 4 hours, counted from the latest visit) is
   the same visit.
 - A first visit creates the member and the visit at once, then offers the first-name step. The
@@ -115,11 +165,13 @@ until SDK 0.20.0's `bg.screen(req)`. An iPad or PC keeps its cookie.
 - "Today" on the staff page starts at 4 AM in `ctx.venue.timezone` (the server's zone standalone).
 
 ## Privacy
-- Numbers are masked in every list (`(•••) •••-0142`). **Show number** reveals one member's
-  number for 20 seconds, and the server logs that it was shown (the member id, not the number).
-- No full number is ever logged or sent in an event. The server's log lines carry member and
-  kiosk ids only.
-- **Delete** removes the member and rewrites the visit log without their visits.
+- Numbers (and emails) are masked in every list (`(•••) •••-0142`). **Show contact** reveals one
+  member's for 20 seconds, and the server logs that it was shown (the member id, not the contact).
+- No full number or email is ever logged or sent in an event. The server's log lines carry
+  member and kiosk ids only, and calls to core carry the number in the body, never the path.
+- **Delete** removes the member (from the box, when the box keeps them) and rewrites the visit
+  log without their visits. A member deleted in the box admin is counted in today's total but
+  not listed.
 - **Export** (`POST /api/admin/export` with `{"confirm":"export"}`) returns a CSV of members.
   Names that look like a formula are neutralised.
 - **Retention:** visits older than the setting (default 365 days, 30 to 1825) are deleted at
@@ -129,15 +181,13 @@ until SDK 0.20.0's `bg.screen(req)`. An iPad or PC keeps its cookie.
   on every screen (a box touch screen in the old `LOCAL_TOUCH=devtools` mode answers dialogs
   "yes" by itself).
 
-## Seams for later (no behaviour in 0.1.0)
-- **`MemberStore`** (`server/src/members.ts`): all member storage. Methods: `findByPhone`, `get`,
-  `create`, `update`, `recordVisit`, `search`, `remove`, `list`, `count`. Visits stay in the
-  app (`server/src/visits.ts`).
-- **`CheckInHooks.onCheckIn(member, visit)`** (`server/src/hooks.ts`): for rewards, a POS
-  connector and SMS. Called after the visit is saved; a failing hook is logged and ignored
-  (tested with a hook that throws).
-- **`Member.consent.sms`** `{ status: "none" | "pending" | "yes", at }`, always `none`.
-  **`Member.handle`** is reserved for the platform's handles.
+## Seams for later
+- **`CheckInHooks.onCheckIn(member, visit)`** (`server/src/hooks.ts`): for rewards (points per
+  visit with `bg.members.award`) and SMS. Called after the visit is saved; a failing hook is
+  logged and ignored (tested with a hook that throws). A POS is not a hook: a connector such
+  as Clover is its own module and hears check-ins from core.
+- **Consent** (`consent.sms`, `consent.email`) is read and exported, never set here.
+- **Visits** stay in the app (`server/src/visits.ts`); core has the count and the last visit.
 
 ## Path routing (`/checkin/`)
 `serveSpa(…, basePath)`, Vite `base: "./"`, every fetch through `bgUrl()`, and `main.tsx`
@@ -171,7 +221,7 @@ Two bugs found this way and fixed: the staff page closed a new kiosk's link stra
 with the on-screen keyboard open the Done button moved as the keyboard closed mid-tap (the
 first-name step is now pinned to the top).
 
-## Tests (`npm test`: 66 pass)
+## Tests (`npm test`: 79 pass)
 - **Shared:** parsing by country, formatting as typed, masking, first names, settings limits,
   the 4 AM day start.
 - **Check-in:** first visit and name step, the repeat window (and the setting), invalid
@@ -186,14 +236,28 @@ first-name step is now pinned to the top).
 - **Kept across a restart:** members, visits, kiosks, and a kiosk's cookie; a half-written
   visit line.
 - **Hooks:** once per new visit, a throwing hook ignored.
+- **Members on a fake box** (the SDK's own `MemberBook` behind the box's paths):
+  - a box screen is a kiosk with no cookie; spoofed headers and standalone are not;
+  - the country follows the venue until staff choose one;
+  - a check-in makes the member in the box and nothing in `members.json`; the name, the link
+    and a first PIN with the check-in's token, and not from another kiosk;
+  - a PIN is needed even for "already checked in"; wrong, right, locked after five; staff clear it;
+  - a blocked member; an email-only member masked, revealed and exported;
+  - today's list from the box; a member deleted in the box admin; delete from here;
+  - the move from `members.json` (ids kept, a number the box already had merged and the visit
+    log rewritten, a kiosk cookie from before still good);
+  - access turned off after the move (503, the staff page's message) and on again;
+  - a venue that hasn't said yes yet, then does.
 - **Bar Games:** standalone (venue.json, names, gateway headers ignored, a spoofed prefix
   ignored); on a fake box (the venue's name, box password, staff sign-in, guests refused at
   setup, the cookie path from the gateway's prefix, the event's data, today in the venue's time
   zone); pages under `/checkin`.
 
 ## Container
-- Writes only under `/data`: `admin.json`, `settings.json`, `members.json`, `visits.log`,
-  `kiosks.json`.
+- Writes only under `/data`: `admin.json`, `settings.json`, `members.json`, `members-moved.json`,
+  `visits.log`, `kiosks.json`.
+- The container test below was run on 0.1.0. The Dockerfile hasn't changed since; 0.2.0 hasn't
+  been built as an image yet.
 - Multi-stage `Dockerfile`, `USER node`, `/data` chowned, `linux/amd64` via the workflow.
 - **Clean-checkout build and run on a Linux Docker host** (2026-11-26; `git archive` of commit
   2e04e82, a throwaway run, removed afterwards):
@@ -213,27 +277,22 @@ first-name step is now pinned to the top).
 - **0.1.0 is published** (2026-11-26): commit f2a89c6, "Publish image" run 45919756500, green
   in 40 s. An anonymous pull of 0.1.0 returned 200, so the package is public and a box can
   pull it.
-- Not installed on any box yet.
+- **0.2.0 is not published.** It's in the working tree only: no commit, no push, no image.
+- Not installed on any box yet. 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
+  its own file), and the venue's OK under Settings → Members.
 
 ## SDK requests
-1. **A member/identity API in core** (GameBroker: SDK 0.20.0, to be agreed with the user).
-   - Check-in needs a privileged scope, `"members": { "manage": true }`, approved by the venue:
-     find by phone, create, update, record a visit, search, remove, export. That's
-     `MemberStore` as written here.
-   - Other apps get read-only `bg.member(req)` → `{ memberId, handle, checkedInRecently }`.
-   - Core needs each visit's time (or `lastCheckIn`) for `checkedInRecently`: `recordVisit`.
-   - `bg.members.linkUrl(memberId)` → `{ url, expiresAt }`, shown as a QR on the kiosk after a
-     check-in, to link a phone with no SMS.
-2. **A gateway header marking requests from the box's own screens**, with the display:
-   `bg.screen(req)` → `{ id, name, touch } | undefined` (GameBroker: box 0.31.0 / SDK 0.20.0, a
-   box-only cookie the broker sets in its own Chromium). Then "this box screen is a kiosk" is
-   one tick on the staff page, and it survives box updates. Photo Wall asked for the same
-   header for its kiosk limit.
-3. **`checked_in` as a standard event** with `{ visit, firstVisit }` (GameBroker: SDK 0.20.0).
-4. **Cast an app to a screen with a path or query** (or a persistent profile for plugged-in
-   screens). Either would let a one-time link reach a box screen today. Not needed once 2 lands.
-5. **A touch-only flag for `routes.table`.** The box offers every app's table view for idle TVs
-   and for any TV. A kiosk page is useless on a TV nobody can touch; a manifest hint such as
-   `"table": { "touch": true }` would let the box offer it only for touch screens.
-6. **Nice to have:** `ctx.venue.country` (ISO code). The app has its own country setting now;
-   the venue's would be a better default than "US".
+All six from 0.1.0 were answered in SDK 0.20.0 to 0.22.0: members in core with a `manage`
+scope, `bg.member(req)` and `linkUrl`; `bg.screen(req)`; `checked_in`; `"kiosk": true` for
+touch-only table views; `ctx.venue.country`. Casting with a path isn't needed any more.
+
+New, from building 0.2.0:
+1. **A sign that members calls failed because the box couldn't be reached, as opposed to "the
+   venue said no".** `bg.members.access()` answers `{ manage: false }` for both. Check-in treats
+   both as "not allowed", which is the safe reading, but the staff page then tells staff to
+   change a setting when the real trouble is the box.
+2. **Several members in one call** (`bg.members.getMany(ids)`). Today's list needs the names for
+   up to 500 visits; it uses `list()` (everyone) when there are more than a few.
+3. **The time of a visit in `recordVisit`'s answer is the box's clock**, which is fine; an
+   optional `at` would let an app replay check-ins it took while the box was unreachable. Not
+   needed today.

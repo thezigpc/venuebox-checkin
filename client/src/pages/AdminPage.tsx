@@ -88,7 +88,7 @@ function TodayCard({ ctx, refreshKey }: { ctx: Ctx; refreshKey: number }) {
             <li key={`${c.memberId}-${c.at}`}>
               <span className="when">{time(c.at)}</span>
               <span className="who">{c.firstName || <span className="muted">No name</span>}</span>
-              <span className="phone">{c.phoneMasked}</span>
+              <span className="phone">{c.contactMasked}</span>
               <span className={`tag${c.firstVisit ? " is-new" : ""}`}>{c.firstVisit ? "First visit" : `Visit ${c.visit}`}</span>
             </li>
           ))}
@@ -108,9 +108,15 @@ function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () =>
   const reveal = async () => {
     const r = await ctx.run(() => api.reveal(m.id));
     if (!r) return;
-    setFull(r.phone);
+    setFull([r.phone, r.email].filter(Boolean).join(" · "));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setFull(""), REVEAL_MS);
+  };
+  const clearPin = async () => {
+    const r = await ctx.run(() => api.clearPin(m.id));
+    if (!r) return;
+    ctx.notify(`${m.firstName || "The member"}'s PIN is cleared. They can choose a new one at their next check-in.`);
+    onGone();
   };
   const remove = async () => {
     const r = await ctx.run(() => api.deleteMember(m.id));
@@ -122,22 +128,29 @@ function MemberRow({ m, ctx, onGone }: { m: StaffMember; ctx: Ctx; onGone: () =>
   return (
     <li className="member">
       <div className="member-main">
-        <span className="who">{m.firstName || <span className="muted">No name</span>}</span>
-        <span className="phone">{full || m.phoneMasked}</span>
+        <span className="who">
+          {m.firstName || <span className="muted">No name</span>}
+          {m.nickname && <span className="muted"> “{m.nickname}”</span>}
+        </span>
+        <span className="phone">{full || m.contactMasked}</span>
         <span className="muted small">
           {plural(m.visitCount, "visit")} · last {date(m.lastSeen)} · first {date(m.firstSeen)}
+          {m.points > 0 && ` · ${plural(m.points, "point")}`}
+          {m.hasPin && " · has a PIN"}
         </span>
+        {m.blocked && <span className="tag is-blocked">Blocked</span>}
       </div>
       <div className="member-actions">
         {full ? (
           <button type="button" onClick={() => setFull("")}>
-            Hide number
+            Hide
           </button>
         ) : (
           <button type="button" onClick={() => void reveal()}>
-            Show number
+            Show contact
           </button>
         )}
+        {m.hasPin && <Confirm label="Clear PIN" question="Clear this member's PIN? Do it only for the member themselves: without it, anyone who knows their number can check in as them." yes="Yes, clear it" onYes={clearPin} danger={false} />}
         <Confirm label="Delete" question="Delete this member and their visits?" yes="Yes, delete" onYes={remove} />
       </div>
     </li>
@@ -340,8 +353,11 @@ function KiosksCard({ ctx }: { ctx: Ctx }) {
   return (
     <section className="card">
       <h2>Kiosks</h2>
-      <p className="muted small">Only a screen set up here can check people in. Opening the kiosk page anywhere else does nothing.</p>
-      {list && list.kiosks.length === 0 && !invite && <p className="muted">No kiosks yet. Add one for each screen people check in on.</p>}
+      <p className="muted small">
+        Only a kiosk can check people in. A touch screen plugged into the box is one already: put Check-in on it in the box admin (Screens), with nothing to set up here. Any other screen (an iPad, a PC at
+        the counter) is added below. Opening the kiosk page anywhere else does nothing.
+      </p>
+      {list && list.kiosks.length === 0 && !invite && <p className="muted">No other screens yet.</p>}
       {list && list.kiosks.length > 0 && (
         <ul className="rows">
           {list.kiosks.map((k) => (
@@ -420,7 +436,9 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
             </option>
           ))}
         </select>
-        <span className="muted small">How numbers typed on the kiosk are read and shown.</span>
+        <span className="muted small">
+          How numbers typed on the kiosk are read and shown.{state.countryFromVenue ? " It follows the venue's country in the box admin until you choose another here." : ""}
+        </span>
       </label>
       {NUMBER_FIELDS.map((f) => (
         <label key={f.key}>
@@ -440,6 +458,7 @@ function SettingsCard({ ctx, state, onSaved, onBox }: { ctx: Ctx; state: AdminSt
 
 function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
   const where = state.onBox ? "this box" : "this server";
+  const onBoxMembers = state.members === "box";
   const exportCsv = async () => {
     const r = await ctx.run(api.exportMembers);
     if (!r) return;
@@ -451,17 +470,31 @@ function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    ctx.notify("Exported. The file holds every member's full number: keep it somewhere safe.");
+    ctx.notify("Exported. The file holds every member's full number and email: keep it somewhere safe.");
   };
   return (
     <section className="card privacy">
       <h2>Patrons' phone numbers</h2>
+      {state.membersProblem && <p className="warn">{state.membersProblem}</p>}
+      {!state.membersProblem && state.onBox && !onBoxMembers && (
+        <p className="warn">
+          Members are kept by Check-in alone for now. To share them with the box's other apps, and to get PINs and phone links, allow Check-in under <strong>Settings → Members</strong> in the box admin (box
+          0.33.0 or newer). The members here move over by themselves.
+        </p>
+      )}
       <ul>
+        {onBoxMembers && (
+          <li>
+            <strong>Members are kept by the box</strong>, so its other apps can greet a member by the name they chose. Those apps never get a number or an email. The box admin (Settings → Members) is where
+            staff add notes, tags and points, or block someone.
+          </li>
+        )}
         <li>
           <strong>Numbers stay on {where} only.</strong> They're never sent anywhere else{state.onBox ? " (on the box, check-in has no internet access at all)" : ""}, and never to other apps or to Home Assistant, which only
           hear “someone checked in”.
         </li>
-        <li>Numbers are hidden except for the last four digits. “Show number” shows one member's number for 20 seconds, and the server notes that it was shown.</li>
+        <li>Numbers are hidden except for the last four digits. “Show contact” shows one member's number (and email, if the box has one) for 20 seconds, and the server notes that it was shown.</li>
+        {onBoxMembers && <li>A member can choose a PIN at the kiosk so nobody else checks in with their number. “Clear PIN” is for a member who forgot theirs.</li>}
         <li>“Delete” removes a member and all their visits, for anyone who asks.</li>
         <li>
           Visits are deleted after {plural(state.settings.retentionDays, "day")}. Nobody is texted: check-in doesn't send messages.
@@ -471,8 +504,8 @@ function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
         Now: {plural(state.counts.members, "member")}, {plural(state.counts.visits, "visit")} kept, {plural(state.counts.kiosks, "kiosk")}.
       </p>
       <div className="export">
-        <Confirm label="Export members (CSV)" question="The file will hold every member's full phone number. Export it?" yes="Yes, export" onYes={exportCsv} danger={false} />
-        <span className="muted small">For the owner: phone, first name, first and last visit, visit count.</span>
+        <Confirm label="Export members (CSV)" question="The file will hold every member's full phone number and email. Export it?" yes="Yes, export" onYes={exportCsv} danger={false} />
+        <span className="muted small">For the owner: phone, email, names, first and last visit, visit count, points.</span>
       </div>
     </section>
   );

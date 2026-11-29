@@ -5,7 +5,7 @@
 // staff pages use a bearer token kept in localStorage.
 
 import { bgUrl } from "@bargames/sdk/client";
-import type { AdminState, CheckInResponse, KioskList, KioskState, MemberSearch, NewKioskInvite, PublicConfig, RevealedPhone, Settings, StaffKiosk, Today } from "@checkin/shared";
+import type { AdminState, CheckInResponse, KioskList, KioskState, MemberSearch, NewKioskInvite, PublicConfig, RevealedContact, Settings, StaffKiosk, Today } from "@checkin/shared";
 
 const TOKEN_KEY = "checkin.staffToken";
 
@@ -70,15 +70,19 @@ export interface AuthStatus {
 /** The kiosk's calls: no staff token, only the kiosk cookie. */
 export const kioskApi = {
   me: (renew = false) => request<KioskState>("GET", `/api/kiosk/me${renew ? "?renew=1" : ""}`, undefined, false),
-  claim: (by: { token: string } | { code: string }) => request<{ kiosk: { name: string } }>("POST", "/api/kiosk/claim", by, false),
-  /** A refusal (not a phone number, slow down, not a kiosk) comes back as a value, not a throw. */
-  async checkIn(number: string): Promise<CheckInResponse> {
-    const res = await send("POST", "/api/kiosk/checkin", { number }, false);
+  claim: (by: { token: string } | { code: string }) => request<{ kiosk: { name: string; boxScreen: boolean } }>("POST", "/api/kiosk/claim", by, false),
+  /** A refusal (not a phone number, a PIN needed, slow down, not a kiosk) comes back as a value, not a throw. */
+  async checkIn(number: string, pin?: string): Promise<CheckInResponse> {
+    const res = await send("POST", "/api/kiosk/checkin", pin ? { number, pin } : { number }, false);
     const json = (await res.json().catch(() => null)) as CheckInResponse | null;
     if (json && typeof json.ok === "boolean") return json;
     throw new ApiError(`The server answered ${res.status}.`, res.status);
   },
-  name: (nameToken: string, firstName: string) => request<{ firstName: string }>("POST", "/api/kiosk/name", { nameToken, firstName }, false),
+  // What the kiosk may add to the check-in it just made, with that check-in's token.
+  name: (token: string, firstName: string) => request<{ firstName: string }>("POST", "/api/kiosk/name", { token, firstName }, false),
+  setPin: (token: string, pin: string) => request<{ ok: true }>("POST", "/api/kiosk/pin", { token, pin }, false),
+  link: (token: string) => request<{ url: string }>("POST", "/api/kiosk/link", { token }, false),
+  done: (token: string) => request<{ ok: true }>("POST", "/api/kiosk/done", { token }, false),
 };
 
 export const api = {
@@ -91,7 +95,8 @@ export const api = {
 
   today: () => request<Today>("GET", "/api/admin/today"),
   members: (q: string) => request<MemberSearch>("GET", `/api/admin/members?q=${encodeURIComponent(q)}`),
-  reveal: (id: string) => request<RevealedPhone>("POST", `/api/admin/members/${id}/reveal`, {}),
+  reveal: (id: string) => request<RevealedContact>("POST", `/api/admin/members/${id}/reveal`, {}),
+  clearPin: (id: string) => request<{ ok: true }>("DELETE", `/api/admin/members/${id}/pin`),
   deleteMember: (id: string) => request<{ visitsRemoved: number }>("DELETE", `/api/admin/members/${id}`),
   /** The members CSV, as a file to save. */
   async exportMembers(): Promise<{ blob: Blob; filename: string }> {

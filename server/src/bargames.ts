@@ -7,12 +7,8 @@
 import { createBarGames, type BarGames } from "@bargames/sdk/server";
 import { log } from "@bargames/gamekit/server";
 
-/**
- * Sent on every new visit with { visit, firstVisit }: never a phone number or a name.
- * SDK 0.20.0 is planned to add `checked_in` as a standard event; switch to it then (custom
- * events have to start with "x-" until it does).
- */
-export const CHECKED_IN_EVENT = "x-checkin-checked-in";
+/** Sent on every new visit with { visit, firstVisit }: never a phone number or a name. A standard event since SDK 0.20.0. */
+export const CHECKED_IN_EVENT = "checked_in";
 
 export function makeBarGames(opts: { coreUrl?: string; token?: string; defaultName: string }): BarGames {
   const bg = createBarGames({ gameId: "checkin", defaultName: opts.defaultName, coreUrl: opts.coreUrl, token: opts.token });
@@ -36,6 +32,16 @@ export async function venueTimeZone(bg: BarGames): Promise<string | undefined> {
   if (!bg.connected) return undefined;
   try {
     return (await bg.venue()).venue.timezone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The venue's country (SDK 0.20.0, set in the box admin under Venue); undefined standalone or when it isn't set. */
+export async function venueCountry(bg: BarGames): Promise<string | undefined> {
+  if (!bg.connected) return undefined;
+  try {
+    return (await bg.venue()).venue.country || undefined;
   } catch {
     return undefined;
   }

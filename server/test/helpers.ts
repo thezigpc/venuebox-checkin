@@ -6,6 +6,7 @@ import http, { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { checkPin, hashPin, isMemberId, MemberBook, MemberError, memberView } from "@bargames/sdk";
 import { createApp, type CheckInApp } from "../src/app.js";
 import { makeBarGames } from "../src/bargames.js";
 import type { CheckInHooks } from "../src/hooks.js";
@@ -15,25 +16,108 @@ export const TOKEN = "test-token";
 export interface FakeCore {
   url: string;
   events: { type: string; data?: Record<string, unknown> }[];
+  /** The box's members (the SDK's own MemberBook, as the box runs it). */
+  book: MemberBook;
+  /** Whether the venue lets Check-in manage members (Settings → Members). */
+  manage: boolean;
+  /** Every members call the app made: "POST /internal/members/find". */
+  calls: string[];
   close(): Promise<void>;
 }
 
-/** A pretend box core: venue context, events and the box's admin password. */
-export async function fakeCore(): Promise<FakeCore> {
-  const core: FakeCore = { url: "", events: [], close: async () => undefined };
+const PIN_TRIES = 5;
+
+/**
+ * A pretend box core: venue context, events and the box's admin password. With
+ * `members`, also the members API (box 0.33.0); without, an older box (404).
+ */
+export async function fakeCore(opts: { members?: boolean; manage?: boolean; country?: string; now?: () => number } = {}): Promise<FakeCore> {
+  const core: FakeCore = { url: "", events: [], book: new MemberBook(), manage: opts.manage ?? true, calls: [], close: async () => undefined };
+  const wrong = new Map<string, number>();
+  const now = opts.now ?? Date.now;
+
+  /** The same paths and answers as the box (the SDK's mock box is the reference). */
+  async function membersApi(method: string, url: string, body: Record<string, unknown>): Promise<[number, unknown]> {
+    const p = new URL(url, "http://x").pathname;
+    core.calls.push(`${method} ${p}`);
+    if (p === "/internal/members/access") return [200, { read: true, manage: core.manage }];
+    if (!core.manage) return [403, { error: "The venue hasn't allowed this app to manage members." }];
+    const book = core.book;
+    if (p === "/internal/members/find") {
+      const m = book.find({ phone: body.phone as string | undefined, email: body.email as string | undefined });
+      return [200, { member: m ? memberView(m) : null }];
+    }
+    if (p === "/internal/members/count") return [200, { count: book.count() }];
+    if (p === "/internal/members/search") {
+      const r = book.search(body, Number(body.limit) || 50);
+      return [200, { total: r.total, members: r.members.map(memberView) }];
+    }
+    if (p === "/internal/members/import") return [200, book.import(Array.isArray(body.members) ? body.members : [])];
+    if (p === "/internal/members" && method === "GET") return [200, { members: book.list().map(memberView) }];
+    if (p === "/internal/members" && method === "POST") {
+      const before = book.count();
+      const m = book.create(body as { phone?: string }, now());
+      return [200, { member: memberView(m), created: book.count() > before }];
+    }
+    const one = /^\/internal\/members\/([^/]+)(?:\/(visit|pin|link))?$/.exec(p);
+    const m = one && isMemberId(one[1]) ? book.get(one[1]) : undefined;
+    if (!one || !m) return [404, { error: "no such member" }];
+    /** A PIN guess: five wrong ones lock it. */
+    const guess = async (pin: unknown): Promise<"ok" | "wrong" | "locked"> => {
+      if ((wrong.get(m.id) ?? 0) >= PIN_TRIES) return "locked";
+      if (await checkPin(m.pin, pin)) return wrong.delete(m.id), "ok";
+      wrong.set(m.id, (wrong.get(m.id) ?? 0) + 1);
+      return "wrong";
+    };
+    if (!one[2]) {
+      if (method === "GET") return [200, { member: memberView(m) }];
+      if (method === "PATCH") return [200, { member: memberView(book.update(m.id, body)) }];
+      if (method === "DELETE") return [200, { ok: book.remove(m.id) }];
+    }
+    if (one[2] === "visit" && method === "POST") {
+      if (m.pin && body.override !== true) {
+        if (body.pin === undefined || body.pin === "") return [401, { error: "This member has a PIN." }];
+        const g = await guess(body.pin);
+        if (g !== "ok") return g === "locked" ? [429, { error: "Too many wrong PINs." }] : [403, { error: "Wrong PIN." }];
+      }
+      const after = book.recordVisit(m.id, now());
+      return [200, { member: memberView(after), visit: after.visitCount }];
+    }
+    if (one[2] === "pin") {
+      if (method === "POST") {
+        const g = await guess(body.pin);
+        return g === "locked" ? [429, { error: "Too many wrong PINs." }] : [200, { ok: g === "ok" }];
+      }
+      if (m.pin && body.override !== true && !(await checkPin(m.pin, body.currentPin))) return [403, { error: "Wrong PIN." }];
+      book.setPin(m.id, method === "DELETE" ? null : await hashPin(String(body.pin ?? "")));
+      wrong.delete(m.id);
+      return [200, { ok: true }];
+    }
+    if (one[2] === "link" && method === "POST") return [200, { url: `https://play.testbar.example/__bargames/member?t=one-time-${m.id}`, expiresAt: new Date(now() + 600_000).toISOString() }];
+    return [404, { error: "not found" }];
+  }
+
   const srv = http.createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return void res.writeHead(401).end();
     let body = "";
     req.on("data", (d) => (body += d));
     req.on("end", () => {
       const json = () => (body ? JSON.parse(body) : {});
+      if (opts.members && req.url?.startsWith("/internal/members")) {
+        return void membersApi(req.method ?? "GET", req.url, json())
+          .catch((err: unknown): [number, unknown] => (err instanceof MemberError ? [err.status, { error: err.message }] : [500, { error: String(err) }]))
+          .then(([status, out]) => {
+            res.writeHead(status, { "content-type": "application/json" });
+            res.end(JSON.stringify(out));
+          });
+      }
       if (req.url === "/internal/venue") {
         const theme = { colors: { background: "#0b2a2a", surface: "#12403f", text: "#f2fffd", primary: "#ff4fa3", accent: "#ffd23f" } };
         res.writeHead(200, { "content-type": "application/json" });
         return void res.end(
           JSON.stringify({
             protocol: 1,
-            venue: { name: "Test Bar", theme, playUrl: "https://play.testbar.example", timezone: "America/New_York" },
+            venue: { name: "Test Bar", theme, playUrl: "https://play.testbar.example", timezone: "America/New_York", ...(opts.country ? { country: opts.country } : {}) },
             game: { id: "checkin", displayName: "Check-in at Test Bar", theme, publicUrl: "https://play.testbar.example/checkin" },
             standalone: false,
             generatedAt: new Date().toISOString(),
@@ -60,11 +144,13 @@ export async function fakeCore(): Promise<FakeCore> {
 /** A pretend screen: keeps the cookies the server sets, as a browser would. */
 export interface Screen {
   cookies: Map<string, string>;
+  /** Sent with every check-in (the gateway's headers for a box screen). */
+  headers: Record<string, string>;
   /** The raw Set-Cookie headers of the last response. */
   lastSetCookie: string[];
   get(path: string, headers?: Record<string, string>): Promise<Response>;
   post(path: string, body: unknown, headers?: Record<string, string>): Promise<Response>;
-  checkIn(number: string): Promise<Response>;
+  checkIn(number: string, pin?: string): Promise<Response>;
 }
 
 export interface TestApp {
@@ -113,10 +199,11 @@ export async function startApp(
   const screen = (): Screen => {
     const s: Screen = {
       cookies: new Map(),
+      headers: {},
       lastSetCookie: [],
       get: (p, headers = {}) => call("GET", p, undefined, headers),
       post: (p, body, headers = {}) => call("POST", p, body, headers),
-      checkIn: (number) => s.post("/api/kiosk/checkin", { number }),
+      checkIn: (number, pin) => s.post("/api/kiosk/checkin", { number, ...(pin ? { pin } : {}) }, s.headers),
     };
     async function call(method: string, p: string, body: unknown, headers: Record<string, string>): Promise<Response> {
       const cookie = [...s.cookies].map(([k, v]) => `${k}=${v}`).join("; ");

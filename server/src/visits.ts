@@ -81,6 +81,19 @@ export class VisitLog {
     return gone;
   }
 
+  /** Members whose ids changed when they moved to the box (old id → new id). */
+  async remap(ids: ReadonlyMap<string, string>): Promise<void> {
+    let changed = false;
+    for (const v of this.visits) {
+      const to = ids.get(v.memberId);
+      if (to && to !== v.memberId) {
+        v.memberId = to;
+        changed = true;
+      }
+    }
+    if (changed) await this.rewrite();
+  }
+
   /** Deletes visits older than `cutoff` (retention); returns how many. */
   async prune(cutoff: number): Promise<number> {
     const before = this.visits.length;
