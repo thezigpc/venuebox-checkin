@@ -19,7 +19,8 @@ means it's built for a box). It also runs standalone for development.
      box says it's on the venue's own network or Wi-Fi (`bg.onSiteVia`: "local" or "venue-ip",
      never "whitelist"), and with "only during opening hours" on, only while the box's hours say
      open (widened by the staff's grace minutes). Each phone gets a few check-ins a day.
-   - Being staff is never enough, and staff can't check someone in from the staff page.
+   - Being staff is never enough, and staff can't check someone in from the staff page or the
+     counter. A box screen with one of our views (the counter) is never a kiosk.
 3. **A member's PIN is the box's to check.** A member with one gets nothing from the kiosk (not
    their name, not "already checked in") until it's right. Never fall back to the local file
    once members have moved to the box (`VenueMemberStore`).
@@ -31,7 +32,7 @@ means it's built for a box). It also runs standalone for development.
   session (ListAgents; its name starts with "GameBroker") as "SDK requests".
 - Pattern source: `C:\CodeProjects\VenueboxPhotoWall` (read only).
 - Members on the platform: `C:\CodeProjects\GameBroker\docs\MEMBERS.md`.
-- Vendored: `vendor/bargames-sdk-0.24.0.tgz`, `vendor/bargames-gamekit-0.10.6.tgz`. New versions
+- Vendored: `vendor/bargames-sdk-0.27.0.tgz`, `vendor/bargames-gamekit-0.10.6.tgz`. New versions
   arrive under new file names; never overwrite a tarball (the lockfile pins its hash).
 
 ## Layout
@@ -77,7 +78,7 @@ slides and logo, a new file name per upload).
   `MSYS_NO_PATHCONV=1` too, or Git Bash turns `BG_BASE_PATH=/checkin` into a Windows path and
   the pages load with no scripts.
 - On the mock box: `/__bargames/dev/screen?name=Door&touch=1` makes the browser a box screen (a
-  kiosk with no setup), `/__bargames/dev/off-site` puts it away from the venue, and members are
+  kiosk with no setup), `...&view=counter` a counter screen (no sign-in, counter scope only), `/__bargames/dev/off-site` puts it away from the venue, and members are
   allowed without asking. Its pretend members: Sam (+1 828 555 0142) and Riley (email, PIN 1234).
 - The tests' fake core (`server/test/helpers.ts`) runs the SDK's own `MemberBook`; pass
   `{ members: true }`, and flip `core.manage` to play the venue's switch. Staff sign-in on the mock:

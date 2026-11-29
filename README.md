@@ -36,7 +36,9 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
 - **Counter screen** (`/counter`, staff): a tablet behind the counter that shows each
   check-in as it happens, with the member's visits, points, tags and staff note. Staff change
   them right there: names, nickname, note, tags, birthday, ID checked, points, block, clear a
-  PIN (on a box, which keeps the members).
+  PIN (on a box, which keeps the members). Staff put it on a touch screen from the box's TVs
+  page ("Counter (staff)", a Venuebox app's screen too): that screen needs no password but can
+  only do the counter's work (no full numbers, export or settings). The box admin links to it.
 - **Otherwise only kiosks can check people in.**
   - A touch screen plugged into the box is a kiosk already. Put Check-in on it in the box
     admin; there's nothing to set up.

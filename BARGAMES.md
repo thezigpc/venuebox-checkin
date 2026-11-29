@@ -1,8 +1,21 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.5.0).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.27.0, game kit 0.10.6 (0.6.0).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
+
+**0.6.0 (2026-11-29).** SDK 0.27.0 (box 0.38.0): **the counter on the box's screens**.
+- Manifest `"views"`: "Counter (staff)" (`/counter`, touch only, for staff), so staff put it on
+  a touch screen from the TVs page, a Venuebox app's screen (desktop, Android) included.
+  `"adminLinks"`: "Counter screen" in the box admin, next to Check-in's Settings.
+- A box screen staff gave the counter view (`bg.screen(req).view === "counter"`, signed by the
+  box) gets a **counter-only scope with no password**: `/api/counter/*` = today, finding a member,
+  the live feed, one member's record, changing it, points, clearing a PIN. Nothing else: no full
+  number ("Show contact" isn't offered), no export, settings, kiosks, media or deleting a member
+  (`/api/admin` answers 401). Signed-in staff use the same routes, and keep "Show contact".
+- **A screen with any of our views isn't a kiosk**, even on `/kiosk`: the view is the screen's
+  assignment, not its address, so the counter can't check anyone in.
+- Changes made from the counter screen are logged with `by: screen:<id>`.
 
 **0.5.0 (published 2026-11-29, on the venue box since 2026-11-29).** The 20 s wait suits the
 box: its gateway's proxy timeout is 60 s and the Cloudflare tunnel's about 100 s (GameBroker). The **counter screen** (`/counter`): a staff tablet beside the kiosk.
@@ -279,6 +292,11 @@ strips `basePath()` before it picks the page. The kiosk link staff copy is built
 page's own address, prefix included.
 
 ## Checked by hand on the mock box (`--base /checkin`, headless Chrome)
+- **0.6.0, the counter view** (`/__bargames/dev/screen?touch=1&view=counter`): `/counter` opened
+  with no sign-in, no staff page link and no "Show contact"; `/api/admin/state` and `kiosks` from
+  it answered 401; `/api/kiosk/me` said it isn't a kiosk. A kiosk check-in in another browser
+  reached it in 82 ms, and +1 point saved. Signed in as staff, the counter keeps its staff page
+  link. `bargames check`: all passed.
 - **0.5.0, the counter screen:** the counter at 1280×800 and the kiosk in a separate browser (a
   box screen). A check-in on the kiosk reached the counter in 81 ms and opened the member; no
   full number on the page. Staff set a nickname, a note, a tag and a birthday and saved, added 5
@@ -326,7 +344,7 @@ Two bugs found this way and fixed: the staff page closed a new kiosk's link stra
 with the on-screen keyboard open the Done button moved as the keyboard closed mid-tap (the
 first-name step is now pinned to the top).
 
-## Tests (`npm test`: 108 pass)
+## Tests (`npm test`: 113 pass)
 - **Shared:** parsing by country, formatting as typed, masking, first names, settings limits,
   the 4 AM day start.
 - **Check-in:** first visit and name step, the repeat window (and the setting), invalid
@@ -348,6 +366,11 @@ first-name step is now pinned to the top).
   kept by the box; edits checked (ten bad ones); block with a reason stops check-ins, a reason
   alone doesn't block anyone; points with a note, never below zero, newest first; PIN cleared
   and deleted are heard; standalone only the first name changes (409 for the rest).
+- **Counter view (SDK 0.27.0):** who gets the counter (staff, the counter screen; not a kiosk
+  screen, another view, spoofed headers, a bad session, or off a box); the screen reads and
+  changes members, points, the feed and a PIN with no password; it can't reveal, export, read
+  the staff state or settings, add kiosks, read media or delete (12 routes); it isn't a kiosk
+  even on `/kiosk`; staff use the same routes.
 - **Kiosk look:** the defaults; the layout and other choices checked; uploads and changes need
   staff (a kiosk isn't); a slide re-encoded to JPEG with no EXIF and at most 1920 px, served to any
   screen with `nosniff` and an immutable cache; an SVG, text, an empty body and a tiny image refused
@@ -437,11 +460,5 @@ and `isKiosk` takes it with no setup. Check-in needed no change (88 tests pass, 
 kiosk included). The desktop app's side (setting the cookie, kiosk and lock mode, reporting
 touch) is being built in its own session; Android comes later.
 
-**Open (asked 2026-11-29):** put the counter screen on the box's screens, and link to it from
-the box admin. The manifest has one screen page (`routes.table`) and one admin link
-(`routes.admin`). Asked for:
-- named extra views (`/counter`, touch only, staff only, never on idle TVs);
-- the box's signed word on which view it assigned a screen (`bg.screen(req).view`), so a screen
-  staff assigned "counter" gets a counter-only scope with no password: no export, settings,
-  kiosks or deleting members;
-- extra admin links.
+**Done in SDK 0.27.0 (box 0.38.0):** the counter on the box's screens and in the box admin
+(`"views"`, `bg.screen(req).view`, `"adminLinks"`); see 0.6.0 at the top.

@@ -24,7 +24,7 @@ import {
   type StaffMemberDetail,
   type Today,
 } from "@checkin/shared";
-import { api, ApiError } from "../api";
+import { api, ApiError, counterApi } from "../api";
 import { StaffGate, type Staff } from "../StaffGate";
 import { useWakeLock } from "../wakeLock";
 
@@ -81,7 +81,7 @@ const formOf = (d: StaffMemberDetail): Form => ({
 });
 const sameForm = (a: Form, b: Form) => JSON.stringify(a) === JSON.stringify(b);
 
-function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffMemberDetail; run: Run; onSaved: (d: StaffMemberDetail) => void; onDirty: (dirty: boolean) => void; onGone: () => void }) {
+function MemberPanel({ detail, run, onSaved, onDirty, onGone, canReveal }: { detail: StaffMemberDetail; run: Run; onSaved: (d: StaffMemberDetail) => void; onDirty: (dirty: boolean) => void; onGone: () => void; canReveal: boolean }) {
   const [form, setForm] = useState<Form>(() => formOf(detail));
   const [tag, setTag] = useState("");
   const [saving, setSaving] = useState(false);
@@ -144,7 +144,7 @@ function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffM
       else return setError("Choose the month and the day, or neither.");
       if (detail.blocked && form.blockedReason !== detail.blockedReason) edit.blockedReason = form.blockedReason;
     }
-    const d = await call(() => api.editMember(detail.id, edit));
+    const d = await call(() => counterApi.editMember(detail.id, edit));
     if (d) {
       setTag("");
       setForm(formOf(d));
@@ -156,7 +156,7 @@ function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffM
     return list.includes(t) ? list : [...list, t];
   };
   const points = async (n: number, note = "") => {
-    const d = await call(() => api.changePoints(detail.id, n, note));
+    const d = await call(() => counterApi.changePoints(detail.id, n, note));
     if (d) {
       setPts("");
       setPtsNote("");
@@ -164,7 +164,7 @@ function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffM
   };
   const quick = async (edit: MemberEdit) => {
     // A switch saves at once, keeping any typing that isn't saved yet.
-    const d = await call(() => api.editMember(detail.id, edit));
+    const d = await call(() => counterApi.editMember(detail.id, edit));
     if (d) setForm((f) => ({ ...f, blockedReason: d.blockedReason }));
   };
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
@@ -177,7 +177,7 @@ function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffM
           <div className="muted">
             {detail.nickname && detail.firstName ? `${detail.firstName} · ` : ""}
             {contact || detail.contactMasked}{" "}
-            {!contact && detail.contactMasked && (
+            {canReveal && !contact && detail.contactMasked && (
               <button type="button" className="link" onClick={() => void run(api.reveal.bind(null, detail.id)).then((r) => r && setContact([r.phone, r.email].filter(Boolean).join(" · ")))}>
                 Show contact
               </button>
@@ -326,7 +326,7 @@ function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffM
               (asking === "pin" ? (
                 <span className="confirm">
                   <span>Clear their PIN?</span>
-                  <button type="button" className="danger" onClick={() => (setAsking(""), void run(() => api.clearPin(detail.id)).then((r) => r && void api.member(detail.id).then(onSaved)))}>
+                  <button type="button" className="danger" onClick={() => (setAsking(""), void run(() => counterApi.clearPin(detail.id)).then((r) => r && void counterApi.member(detail.id).then(onSaved)))}>
                     Clear
                   </button>
                   <button type="button" onClick={() => setAsking("")}>
@@ -398,7 +398,13 @@ function MemberPanel({ detail, run, onSaved, onDirty, onGone }: { detail: StaffM
 }
 
 // ------------------------------------------------------------------ the screen
-function Counter({ staff }: { staff: Staff }) {
+/**
+ * `staff`: signed in as staff. Without it this is a box screen staff gave the "counter" view:
+ * it can't show a full number or reach the staff page, and `lost` runs when the box takes the
+ * view away (a 401).
+ */
+function Counter({ staff, lost }: { staff?: Staff; lost?: () => void }) {
+  const expired = useCallback(() => (staff ? staff.expired() : lost?.()), [staff, lost]);
   const [today, setToday] = useState<Today | null>(null);
   const [latest, setLatest] = useState<{ e: LiveEvent; name: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -424,16 +430,16 @@ function Counter({ staff }: { staff: Staff }) {
       try {
         return await fn();
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) staff.expired();
+        if (err instanceof ApiError && err.status === 401) expired();
         else setNotice(err instanceof Error ? err.message : "That didn't work.");
         return undefined;
       }
     },
-    [staff],
+    [expired],
   );
 
   const loadToday = useCallback(async () => {
-    const t = await run(api.today);
+    const t = await run(counterApi.today);
     if (t) setToday(t);
     return t;
   }, [run]);
@@ -441,7 +447,7 @@ function Counter({ staff }: { staff: Staff }) {
     async (id: string) => {
       setSelected(id);
       setWaiting(null);
-      const d = await run(() => api.member(id));
+      const d = await run(() => counterApi.member(id));
       if (selectedRef.current === id) setDetail(d ?? null);
       return d;
     },
@@ -468,7 +474,7 @@ function Counter({ staff }: { staff: Staff }) {
     void (async () => {
       while (!stop.signal.aborted) {
         try {
-          const f = await api.live(run, after, stop.signal);
+          const f = await counterApi.live(run, after, stop.signal);
           setOnline(true);
           const fresh = f.run === run;
           run = f.run;
@@ -477,7 +483,7 @@ function Counter({ staff }: { staff: Staff }) {
           void loadToday();
           for (const e of f.events) {
             if (e.kind === "checkin") {
-              const d = await api.member(e.memberId).catch(() => null);
+              const d = await counterApi.member(e.memberId).catch(() => null);
               const name = d && (d.nickname || d.firstName) ? shownName(d) : "A new member";
               setLatest({ e, name });
               if (soundRef.current) chime();
@@ -489,7 +495,7 @@ function Counter({ staff }: { staff: Staff }) {
               }
             } else if (e.kind === "updated" && e.memberId === latestRef.current) {
               // The name typed at the kiosk after a first visit: the card says it now.
-              const d = await api.member(e.memberId).catch(() => null);
+              const d = await counterApi.member(e.memberId).catch(() => null);
               if (d && (d.nickname || d.firstName)) setLatest((l) => (l && l.e.memberId === e.memberId ? { ...l, name: shownName(d) } : l));
               if (d && e.memberId === selectedRef.current && !dirty.current) setDetail(d);
             } else if (e.memberId === selectedRef.current) {
@@ -497,7 +503,7 @@ function Counter({ staff }: { staff: Staff }) {
                 setSelected(null);
                 setDetail(null);
               } else if (!dirty.current) {
-                const d = await api.member(e.memberId).catch(() => null);
+                const d = await counterApi.member(e.memberId).catch(() => null);
                 if (d && selectedRef.current === e.memberId) setDetail(d);
               }
             }
@@ -505,7 +511,7 @@ function Counter({ staff }: { staff: Staff }) {
         } catch (err) {
           if (stop.signal.aborted) return;
           if (err instanceof ApiError && err.status === 401) {
-            staff.expired();
+            expired();
             return;
           }
           setOnline(false);
@@ -514,7 +520,7 @@ function Counter({ staff }: { staff: Staff }) {
       }
     })();
     return () => stop.abort();
-  }, [loadToday, staff]);
+  }, [loadToday, expired]);
 
   useEffect(() => {
     if (!notice) return;
@@ -525,7 +531,7 @@ function Counter({ staff }: { staff: Staff }) {
   const search = async (e: FormEvent) => {
     e.preventDefault();
     if (!q.trim()) return setFound(null);
-    const r = await run(() => api.members(q.trim()));
+    const r = await run(() => counterApi.members(q.trim()));
     if (r) setFound(r.members);
   };
 
@@ -585,7 +591,7 @@ function Counter({ staff }: { staff: Staff }) {
           <label className="sound">
             <input type="checkbox" checked={sound} onChange={(e) => (setSound(e.target.checked), e.target.checked && chime())} /> Chime
           </label>
-          <a href={bgUrl("/admin")}>Staff page</a>
+          {staff && <a href={bgUrl("/admin")}>Staff page</a>}
         </nav>
       </header>
       {notice && (
@@ -627,6 +633,7 @@ function Counter({ staff }: { staff: Staff }) {
               key={`${detail.id}`}
               detail={detail}
               run={run}
+              canReveal={!!staff}
               onDirty={onDirty}
               onSaved={(d) => {
                 setDetail(d);
@@ -650,9 +657,23 @@ function Counter({ staff }: { staff: Staff }) {
 }
 
 export function CounterPage(): ReactNode {
+  // A box screen staff gave the counter view needs no sign-in; anywhere else, staff sign in.
+  const [access, setAccess] = useState<"checking" | "screen" | "staff">("checking");
+  const check = useCallback(() => {
+    counterApi.me().then(
+      (r) => setAccess(r.access === "screen" ? "screen" : "staff"),
+      () => setAccess("staff"),
+    );
+  }, []);
+  useEffect(check, [check]);
+  if (access === "checking") return <p className="muted center">Loading…</p>;
   return (
     <div className="page host counter-page">
-      <StaffGate title="Check-in: counter">{(staff) => <Counter staff={staff} />}</StaffGate>
+      {access === "screen" ? (
+        <Counter key="screen" lost={() => (setAccess("checking"), setTimeout(check, 1500))} />
+      ) : (
+        <StaffGate title="Check-in: counter">{(staff) => <Counter staff={staff} />}</StaffGate>
+      )}
     </div>
   );
 }

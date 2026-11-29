@@ -108,6 +108,21 @@ export const kioskApi = {
   done: (token: string) => request<{ ok: true }>("POST", "/api/kiosk/done", { token }, false),
 };
 
+/**
+ * The counter screen's calls (/api/counter): signed-in staff, or a box screen staff gave the
+ * "counter" view (the box vouches for it; no password on the device).
+ */
+export const counterApi = {
+  me: () => request<{ access: "staff" | "screen" | null }>("GET", "/api/counter/me"),
+  today: () => request<Today>("GET", "/api/counter/today"),
+  members: (q: string) => request<MemberSearch>("GET", `/api/counter/members?q=${encodeURIComponent(q)}`),
+  member: (id: string) => request<StaffMemberDetail>("GET", `/api/counter/members/${id}`),
+  editMember: (id: string, edit: MemberEdit) => request<StaffMemberDetail>("PATCH", `/api/counter/members/${id}`, edit),
+  changePoints: (id: string, points: number, note: string) => request<StaffMemberDetail>("POST", `/api/counter/members/${id}/points`, { points, note }),
+  clearPin: (id: string) => request<{ ok: true }>("DELETE", `/api/counter/members/${id}/pin`),
+  live: (run: string, after: number, signal: AbortSignal) => api.live(run, after, signal),
+};
+
 export const api = {
   config: () => request<PublicConfig>("GET", "/api/config"),
 
@@ -120,14 +135,11 @@ export const api = {
   members: (q: string) => request<MemberSearch>("GET", `/api/admin/members?q=${encodeURIComponent(q)}`),
   reveal: (id: string) => request<RevealedContact>("POST", `/api/admin/members/${id}/reveal`, {}),
   clearPin: (id: string) => request<{ ok: true }>("DELETE", `/api/admin/members/${id}/pin`),
-  member: (id: string) => request<StaffMemberDetail>("GET", `/api/admin/members/${id}`),
-  editMember: (id: string, edit: MemberEdit) => request<StaffMemberDetail>("PATCH", `/api/admin/members/${id}`, edit),
-  changePoints: (id: string, points: number, note: string) => request<StaffMemberDetail>("POST", `/api/admin/members/${id}/points`, { points, note }),
   /** Waits (up to 20 s on the server) for check-ins and changes after `after`. */
   async live(run: string, after: number, signal: AbortSignal): Promise<LiveFeed> {
     let res: Response;
     try {
-      res = await fetch(bgUrl(`/api/admin/live?run=${encodeURIComponent(run)}&after=${after}`), { headers: { authorization: `Bearer ${getToken()}` }, cache: "no-store", credentials: "same-origin", signal });
+      res = await fetch(bgUrl(`/api/counter/live?run=${encodeURIComponent(run)}&after=${after}`), { headers: { authorization: `Bearer ${getToken()}` }, cache: "no-store", credentials: "same-origin", signal });
     } catch (err) {
       if (signal.aborted) throw err;
       throw new ApiError("Can't reach the server.", 0);

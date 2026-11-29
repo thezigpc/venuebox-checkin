@@ -2,7 +2,7 @@
 // What it hears carries member ids only; edits need staff and go to the box's members.
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import type { CheckInResponse, LiveFeed, StaffMemberDetail } from "@checkin/shared";
+import type { CheckInResponse, KioskState, LiveFeed, StaffMemberDetail } from "@checkin/shared";
 import { fakeCore, json, startApp, TOKEN, type FakeCore, type Screen, type TestApp } from "./helpers.js";
 
 type Ok = Extract<CheckInResponse, { ok: true }>;
@@ -204,5 +204,108 @@ describe("the counter screen standalone (the app keeps its own members)", () => 
       assert.match((await json<{ error: string }>(r)).error, /Settings → Members/);
     }
     assert.equal((await t.send("POST", `/api/admin/members/${id}/points`, { points: 5 }, staff)).status, 409);
+  });
+});
+
+// SDK 0.27.0: a box screen staff gave the "counter" view gets the counter's routes with no
+// password, and nothing else of the staff's. The box signs the view; only its gateway's word
+// counts.
+describe("a box screen showing the counter view", () => {
+  let core: FakeCore;
+  let t: TestApp;
+  let staff: string;
+  const COUNTER_SCREEN = { ...BOX_SCREEN, "x-bargames-screen-name": "Bar%20tablet", "x-bargames-screen-view": "counter" };
+  const as = (headers: Record<string, string>) => {
+    const s = t.screen();
+    s.headers = headers;
+    return s;
+  };
+  const me = async (headers: Record<string, string>, token?: string) => (await json<{ access: string | null }>(t.get("/api/counter/me", token, headers))).access;
+  let id = "";
+
+  before(async () => {
+    core = await fakeCore({ members: true });
+    t = await startApp({ coreUrl: core.url, token: TOKEN, liveWaitMs: 300 });
+    staff = (await json<{ token: string }>(t.send("POST", "/api/admin/trusted", null, undefined, STAFF))).token;
+    await as(BOX_SCREEN).checkIn(SAM);
+    id = (await json<{ members: { id: string }[] }>(t.get(`/api/admin/members?q=0142`, staff))).members[0].id;
+  });
+  after(async () => {
+    await t.stop();
+    await core.close();
+  });
+
+  test("who is the counter: staff, the counter screen; not a kiosk screen, another view, spoofed headers or nobody", async () => {
+    assert.equal(await me(COUNTER_SCREEN), "screen");
+    assert.equal(await me({}, staff), "staff");
+    assert.equal(await me(BOX_SCREEN), null);
+    assert.equal(await me({ ...COUNTER_SCREEN, "x-bargames-screen-view": "menu" }), null);
+    const { "x-bargames-via": _via, ...spoofed } = COUNTER_SCREEN;
+    assert.equal(await me(spoofed), null);
+    assert.equal(await me({}), null);
+    assert.equal(await me({}, "not-a-session"), null);
+    // Off a box the same headers mean nothing.
+    const alone = await startApp();
+    try {
+      assert.equal((await json<{ access: string | null }>(alone.get("/api/counter/me", undefined, COUNTER_SCREEN))).access, null);
+      assert.equal((await alone.get("/api/counter/today", undefined, COUNTER_SCREEN)).status, 401);
+    } finally {
+      await alone.stop();
+    }
+  });
+
+  test("the counter screen sees and changes members with no password", async () => {
+    const s = as(COUNTER_SCREEN);
+    assert.equal((await s.get("/api/counter/today", COUNTER_SCREEN)).status, 200);
+    assert.equal((await s.get("/api/counter/members?q=0142", COUNTER_SCREEN)).status, 200);
+    const d = await json<StaffMemberDetail>(s.get(`/api/counter/members/${id}`, COUNTER_SCREEN));
+    assert.equal(d.contactMasked, "(•••) •••-0142");
+    const r = await fetch(`${t.url}/api/counter/members/${id}`, { method: "PATCH", headers: { "content-type": "application/json", ...COUNTER_SCREEN }, body: JSON.stringify({ note: "Regular at trivia" }) });
+    assert.equal(r.status, 200);
+    assert.equal(core.book.get(id)!.note, "Regular at trivia");
+    const p = await s.post(`/api/counter/members/${id}/points`, { points: 3 }, COUNTER_SCREEN);
+    assert.equal((await json<StaffMemberDetail>(p)).points, 3);
+    // The live feed, and a check-in reaching it.
+    const start = await json<LiveFeed>(s.get("/api/counter/live?run=&after=-1", COUNTER_SCREEN));
+    const waiting = json<LiveFeed>(s.get(`/api/counter/live?run=${start.run}&after=${start.seq}`, COUNTER_SCREEN));
+    t.clock.now += 5 * 3600_000;
+    await as(BOX_SCREEN).checkIn(SAM);
+    assert.deepEqual((await waiting).events.map((e) => e.kind), ["checkin"]);
+    const cleared = await fetch(`${t.url}/api/counter/members/${id}/pin`, { method: "DELETE", headers: COUNTER_SCREEN });
+    assert.equal(cleared.status, 200);
+  });
+
+  test("nothing else of the staff's: no full number, export, settings, kiosks, media or deleting", async () => {
+    const h = COUNTER_SCREEN;
+    for (const [method, path, body] of [
+      ["POST", `/api/admin/members/${id}/reveal`, {}],
+      ["POST", "/api/admin/export", { confirm: "export" }],
+      ["GET", "/api/admin/state", undefined],
+      ["PUT", "/api/admin/settings", { phoneCheckIn: true }],
+      ["GET", "/api/admin/kiosks", undefined],
+      ["POST", "/api/admin/kiosks", { name: "Sneaky" }],
+      ["GET", "/api/admin/media", undefined],
+      ["DELETE", `/api/admin/members/${id}`, undefined],
+      ["GET", "/api/admin/today", undefined],
+      ["POST", `/api/counter/members/${id}/reveal`, {}],
+      ["DELETE", `/api/counter/members/${id}`, undefined],
+      ["POST", "/api/counter/export", { confirm: "export" }],
+    ] as const) {
+      const r = await fetch(t.url + path, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), ...h }, body: body ? JSON.stringify(body) : undefined });
+      assert.ok(r.status === 401 || r.status === 404, `${method} ${path}: ${r.status}`);
+    }
+    assert.ok(core.book.get(id), "still there");
+  });
+
+  test("a counter screen isn't a kiosk, even on the kiosk page", async () => {
+    const s = as(COUNTER_SCREEN);
+    assert.equal((await json<KioskState>(s.get("/api/kiosk/me", COUNTER_SCREEN))).kiosk, null);
+    t.clock.now += 5 * 3600_000;
+    assert.equal((await s.checkIn(SAM)).status, 403);
+  });
+
+  test("staff signed in use the same routes", async () => {
+    assert.equal((await t.get("/api/counter/today", staff)).status, 200);
+    assert.equal((await t.get(`/api/counter/members/${id}`, staff)).status, 200);
   });
 });

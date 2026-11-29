@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { maskEmail } from "@bargames/sdk";
 import type { BarGames } from "@bargames/sdk/server";
-import { adminRouter, createAdminAuth, createJsonStore, log, serveSpa, type AdminAuth } from "@bargames/gamekit/server";
+import { adminRouter, bearerToken, createAdminAuth, createJsonStore, log, serveSpa, type AdminAuth } from "@bargames/gamekit/server";
 import path from "node:path";
 import {
   cleanMemberEdit,
@@ -106,6 +106,8 @@ export const PHONE_CHECKINS = 5;
 const PHONE_CHECKINS_WINDOW = 12 * 60 * MINUTE;
 const MEMBER_LIST_LIMIT = 50;
 const MEMBER_ID = /^[a-f0-9]{16}$/;
+/** The view id in bargames.json "views": the counter screen on a box screen. */
+export const COUNTER_VIEW = "counter";
 
 /** Async route errors go to Express instead of becoming unhandled rejections. */
 const safe =
@@ -228,9 +230,12 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
    *    cookie only the gateway can read, so there is nothing to set up;
    *  - any other screen (an iPad, a screen on an older box) that staff added with a one-time
    *    link or code: our signed cookie.
+   * A box screen staff gave one of our other views (the counter, SDK 0.27.0) is NOT a kiosk,
+   * even on a page it navigated to: the view is the screen's assignment, not its address.
    */
   function isKiosk(req: Request): KioskRef | undefined {
     const screen = bg.screen(req);
+    if (screen?.view) return undefined;
     if (screen) return { id: `screen:${screen.id}`, name: screen.name || "Box screen", boxScreen: true, phone: false };
     const k = cookieKiosk(req);
     return k && { id: k.id, name: k.name, boxScreen: false, phone: false };
@@ -497,7 +502,12 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   // Staff signed in to the venue box's admin get a session without the password (SDK 0.7.0).
   const admin = adminRouter({ auth, clientIp: (req) => bg.clientIp(req), trusted: (req) => bg.isStaff(req) });
 
-  admin.get(
+  // What the counter screen needs, and nothing more: today, finding a member, the live feed, one
+  // member's record, changing it, points, clearing a PIN. Mounted for signed-in staff
+  // (/api/admin) and for the counter screen (/api/counter, see counterAccess).
+  const shared = express.Router();
+
+  shared.get(
     "/today",
     safe(async (_req, res) => {
       const since = dayStart(now(), await venueTimeZone(bg));
@@ -517,7 +527,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     }),
   );
 
-  admin.get(
+  shared.get(
     "/members",
     safe(async (req, res) => {
       const q = String(req.query.q ?? "").trim().slice(0, 40);
@@ -531,7 +541,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   );
 
   // ---- the counter screen: what just happened, and one member's record.
-  admin.get(
+  shared.get(
     "/live",
     safe(async (req, res) => {
       const gone = new AbortController();
@@ -577,7 +587,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     return true;
   };
 
-  admin.get(
+  shared.get(
     "/members/:id",
     safe(async (req, res) => {
       const m = await memberParam(req, res);
@@ -585,7 +595,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     }),
   );
 
-  admin.patch(
+  shared.patch(
     "/members/:id",
     safe(async (req, res) => {
       const edit = cleanMemberEdit(req.body);
@@ -600,13 +610,13 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       }
       if (!m) return void res.status(404).json({ ok: false, error: "That member is gone." });
       // Which fields, never their values.
-      log.info("admin", "member changed by staff", { memberId: m.id, fields: Object.keys(edit.value).join(",") });
+      log.info("admin", "member changed by staff", { memberId: m.id, fields: Object.keys(edit.value).join(","), by: res.locals.by ?? "staff" });
       feed.push({ kind: "updated", memberId: m.id });
       res.json(await staffDetail(m));
     }),
   );
 
-  admin.post(
+  shared.post(
     "/members/:id/points",
     safe(async (req, res) => {
       const change = cleanPointsChange(req.body);
@@ -619,7 +629,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
         if (memberRefusal(err, res, "points")) return;
         throw err;
       }
-      log.info("admin", "points changed by staff", { memberId: m.id, points: change.value.points });
+      log.info("admin", "points changed by staff", { memberId: m.id, points: change.value.points, by: res.locals.by ?? "staff" });
       feed.push({ kind: "updated", memberId: m.id });
       res.json(await staffDetail(m));
     }),
@@ -639,13 +649,13 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   );
 
   // A forgotten PIN: staff clear it (the member can set a new one at their next check-in).
-  admin.delete(
+  shared.delete(
     "/members/:id/pin",
     safe(async (req, res) => {
       const id = String(req.params.id);
       if (!MEMBER_ID.test(id) || !(await members.get(id))) return void res.status(404).json({ ok: false, error: "That member is gone." });
       await members.clearPin(id);
-      log.info("privacy", "PIN cleared by staff", { memberId: id });
+      log.info("privacy", "PIN cleared by staff", { memberId: id, by: res.locals.by ?? "staff" });
       feed.push({ kind: "updated", memberId: id });
       res.json({ ok: true });
     }),
@@ -809,7 +819,30 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     }),
   );
 
+  admin.use(shared);
   app.use("/api/admin", admin);
+
+  // ---- the counter screen's own way in (SDK 0.27.0): a box screen staff gave the "counter"
+  // view, by the box's signed word (bg.screen(req).view), with no password on the device. It
+  // gets the shared routes above only: no export, settings, kiosks, media, deleting a member or
+  // showing a full number. Signed-in staff may use these routes too.
+  const counterAccess = (req: Request): "staff" | "screen" | undefined =>
+    auth.isValidSession(bearerToken(req)) ? "staff" : bg.screen(req)?.view === COUNTER_VIEW ? "screen" : undefined;
+  const counterApi = express.Router();
+  counterApi.use(express.json({ limit: "16kb" }));
+  counterApi.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  counterApi.get("/me", (req, res) => void res.json({ access: counterAccess(req) ?? null }));
+  counterApi.use((req, res, next) => {
+    const who = counterAccess(req);
+    if (!who) return void res.status(401).json({ ok: false, error: "This screen isn't the counter screen. Sign in as staff." });
+    res.locals.by = who === "staff" ? "staff" : `screen:${bg.screen(req)!.id}`;
+    next();
+  });
+  counterApi.use(shared);
+  app.use("/api/counter", counterApi);
   app.use("/api", (_req, res) => void res.status(404).json({ ok: false, error: "Not found." }));
 
   // ----------------------------------------------------------------- client
