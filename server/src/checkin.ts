@@ -111,7 +111,7 @@ export class CheckInService {
   }
 
   /** The first name for a member this kiosk just created: once, so a kiosk can never rename anyone else. */
-  setFirstName(token: unknown, kioskId: string, rawName: unknown): Promise<Extra<{ firstName: string }>> {
+  setFirstName(token: unknown, kioskId: string, rawName: unknown): Promise<Extra<{ firstName: string; memberId: string }>> {
     return this.exclusive(async () => {
       const name = cleanFirstName(rawName);
       if (!name.ok) return { ok: false, error: name.error, status: 400 } as const;
@@ -120,12 +120,12 @@ export class CheckInService {
       entry.askName = false;
       const member = await this.d.members.update(entry.memberId, { firstName: name.value });
       if (!member) return { ok: false, error: "That check-in is gone.", status: 410 } as const;
-      return { ok: true, firstName: member.firstName } as const;
+      return { ok: true, firstName: member.firstName, memberId: member.id } as const;
     });
   }
 
   /** A first PIN for the member who just checked in here. Changing one is for the member's own page, later. */
-  setPin(token: unknown, kioskId: string, pin: unknown): Promise<Extra<object>> {
+  setPin(token: unknown, kioskId: string, pin: unknown): Promise<Extra<{ memberId: string }>> {
     return this.exclusive(async () => {
       if (!isPin(pin)) return { ok: false, error: "A PIN is 4 to 8 digits.", status: 400 } as const;
       const entry = this.entry(token, kioskId);
@@ -140,7 +140,7 @@ export class CheckInService {
         if (err instanceof MemberError) return { ok: false, error: "PINs aren't available on this kiosk.", status: 503 } as const;
         throw err;
       }
-      return { ok: true } as const;
+      return { ok: true, memberId: member.id } as const;
     });
   }
 

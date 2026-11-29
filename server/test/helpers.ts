@@ -67,7 +67,7 @@ export async function fakeCore(opts: { members?: boolean; manage?: boolean; coun
       const m = book.create(body as { phone?: string }, now());
       return [200, { member: memberView(m), created: book.count() > before }];
     }
-    const one = /^\/internal\/members\/([^/]+)(?:\/(visit|pin|link))?$/.exec(p);
+    const one = /^\/internal\/members\/([^/]+)(?:\/(visit|pin|link|points))?$/.exec(p);
     const m = one && isMemberId(one[1]) ? book.get(one[1]) : undefined;
     if (!one || !m) return [404, { error: "no such member" }];
     /** A PIN guess: five wrong ones lock it. */
@@ -101,6 +101,7 @@ export async function fakeCore(opts: { members?: boolean; manage?: boolean; coun
       wrong.delete(m.id);
       return [200, { ok: true }];
     }
+    if (one[2] === "points" && method === "POST") return [200, { member: memberView(book.award(m.id, { points: Number(body.points), ...(body.note ? { note: String(body.note) } : {}) }, "checkin", now())) }];
     if (one[2] === "link" && method === "POST") return [200, { url: `https://play.testbar.example/__bargames/member?t=one-time-${m.id}${body.next ? `&next=${encodeURIComponent(String(body.next))}` : ""}`, expiresAt: new Date(now() + 600_000).toISOString() }];
     return [404, { error: "not found" }];
   }
@@ -190,7 +191,7 @@ export const DAY = 24 * HOUR;
 export const json = async <T>(r: Response | Promise<Response>) => (await (await r).json()) as T;
 
 export async function startApp(
-  opts: { coreUrl?: string; token?: string; adminPassword?: string; gameName?: string; clientDist?: string; basePath?: string; dataDir?: string; hooks?: CheckInHooks[]; now?: number } = {},
+  opts: { coreUrl?: string; token?: string; adminPassword?: string; gameName?: string; clientDist?: string; basePath?: string; dataDir?: string; hooks?: CheckInHooks[]; now?: number; liveWaitMs?: number } = {},
 ): Promise<TestApp> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), "checkin-test-"));
   // 8 PM in New York.
@@ -205,6 +206,7 @@ export async function startApp(
     basePath: opts.basePath,
     hooks: opts.hooks,
     now: () => clock.now,
+    liveWaitMs: opts.liveWaitMs ?? 2000,
   });
   const server: Server = createServer(checkin.app);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

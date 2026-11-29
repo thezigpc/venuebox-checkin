@@ -72,6 +72,13 @@ export class VisitLog {
     return this.visits.length;
   }
 
+  /** One member's latest visits, newest first. */
+  ofMember(memberId: string, limit: number): Visit[] {
+    const out: Visit[] = [];
+    for (let i = this.visits.length - 1; i >= 0 && out.length < limit; i--) if (this.visits[i].memberId === memberId) out.push(this.visits[i]);
+    return out;
+  }
+
   /** Deletes a member's visits; returns how many. */
   async removeMember(memberId: string): Promise<number> {
     const before = this.visits.length;

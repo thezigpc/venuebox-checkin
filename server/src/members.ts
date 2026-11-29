@@ -10,10 +10,10 @@
 // record learns about one.
 
 import { randomBytes } from "node:crypto";
-import { MAX_MANY, MemberError, type MemberView } from "@bargames/sdk";
+import { MAX_MANY, MemberError, type MemberPatch, type MemberView } from "@bargames/sdk";
 import type { MembersApi } from "@bargames/sdk/server";
 import { log, type JsonStore } from "@bargames/gamekit/server";
-import { cleanFirstName, isE164, type ContactConsent } from "@checkin/shared";
+import { cleanFirstName, isE164, type ContactConsent, type MemberEdit } from "@checkin/shared";
 
 export { MemberError };
 
@@ -45,7 +45,17 @@ export interface Member {
   hasPin: boolean;
   /** Blocked by staff (in the box admin): can't check in. */
   blocked: boolean;
+  /** The rest is only the box's (staff edit it on the counter screen). */
+  note?: string;
+  tags?: string[];
+  birthday?: { month: number; day: number };
+  ageCheckedAt?: string;
+  blockedReason?: string;
+  pointsLog?: { at: string; delta: number; note?: string; by: string }[];
 }
+
+/** Said when staff try to change what only the box's members keep. */
+export const BOX_ONLY_MESSAGE = "Only the box's members have that. Allow Check-in under Settings → Members in the box admin.";
 
 export interface MemberQuery {
   /** The number's last digits ("0142"). */
@@ -63,7 +73,10 @@ export interface MemberStore {
   getMany(ids: readonly string[]): Promise<Map<string, Member>>;
   /** A new member with no visits yet. */
   create(input: { phone: string; firstName?: string }, at: number): Promise<Member>;
-  update(id: string, patch: { firstName?: string }): Promise<Member | undefined>;
+  /** Staff's edits (the counter screen) and the first name typed at the kiosk. Off the box only the first name (MemberError 409). */
+  update(id: string, patch: MemberEdit): Promise<Member | undefined>;
+  /** Points added, or taken below zero (never below 0: MemberError 409). The box only. */
+  award(id: string, points: number, note?: string): Promise<Member>;
   /**
    * One more visit: bumps visitCount and lastSeen. Throws MemberError: 401 the member has a
    * PIN and none was given, 403 wrong PIN or blocked, 429 too many wrong PINs, 404 gone.
@@ -213,9 +226,10 @@ export class JsonMemberStore implements MemberStore {
     return member;
   }
 
-  async update(id: string, patch: { firstName?: string }): Promise<Member | undefined> {
+  async update(id: string, patch: MemberEdit): Promise<Member | undefined> {
     const m = this.byId.get(id);
     if (!m) return undefined;
+    if (Object.keys(patch).some((k) => k !== "firstName")) throw new MemberError(409, BOX_ONLY_MESSAGE);
     if (patch.firstName !== undefined) {
       const name = cleanFirstName(patch.firstName);
       if (!name.ok) throw new MemberError(400, name.error);
@@ -223,6 +237,10 @@ export class JsonMemberStore implements MemberStore {
     }
     await this.save();
     return m;
+  }
+
+  async award(): Promise<Member> {
+    throw new MemberError(409, BOX_ONLY_MESSAGE);
   }
 
   async recordVisit(id: string, at: number): Promise<Member> {
@@ -293,7 +311,27 @@ function fromView(v: MemberView): Member {
     points: v.points ?? 0,
     hasPin: v.hasPin === true,
     blocked: Boolean(v.blocked),
+    ...(v.note ? { note: v.note } : {}),
+    ...(v.tags?.length ? { tags: [...v.tags] } : {}),
+    ...(v.birthday ? { birthday: { month: v.birthday.month, day: v.birthday.day } } : {}),
+    ...(v.ageChecked?.at ? { ageCheckedAt: v.ageChecked.at } : {}),
+    ...(v.blocked?.reason ? { blockedReason: v.blocked.reason } : {}),
+    ...(v.pointsLog?.length ? { pointsLog: v.pointsLog.map((e) => ({ at: e.at, delta: e.delta, ...(e.note ? { note: e.note } : {}), by: e.by })) } : {}),
   };
+}
+
+/** Staff's edit in the box's words. Blocking carries its reason; a new reason alone keeps them blocked. */
+function toPatch(e: MemberEdit): MemberPatch {
+  const p: MemberPatch = {};
+  if (e.firstName !== undefined) p.firstName = e.firstName;
+  if (e.nickname !== undefined) p.nickname = e.nickname;
+  if (e.note !== undefined) p.note = e.note;
+  if (e.tags !== undefined) p.tags = e.tags;
+  if (e.birthday !== undefined) p.birthday = e.birthday;
+  if (e.ageChecked !== undefined) p.ageChecked = e.ageChecked;
+  if (e.blocked === false) p.blocked = false;
+  else if (e.blocked === true || e.blockedReason !== undefined) p.blocked = e.blockedReason ? { reason: e.blockedReason } : true;
+  return p;
 }
 
 /**
@@ -345,13 +383,23 @@ export class CoreMemberStore implements MemberStore {
     return fromView((await this.api.create(input)).member);
   }
 
-  async update(id: string, patch: { firstName?: string }): Promise<Member | undefined> {
+  async update(id: string, patch: MemberEdit): Promise<Member | undefined> {
+    // A new reason for someone who isn't blocked doesn't block them.
+    if (patch.blocked === undefined && patch.blockedReason !== undefined) {
+      const now = await this.api.get(id);
+      if (!now) return undefined;
+      if (!now.blocked) patch = { ...patch, blockedReason: undefined };
+    }
     try {
-      return fromView(await this.api.update(id, patch));
+      return fromView(await this.api.update(id, toPatch(patch)));
     } catch (err) {
       if (err instanceof MemberError && err.status === 404) return undefined;
       throw err;
     }
+  }
+
+  async award(id: string, points: number, note?: string): Promise<Member> {
+    return fromView(await this.api.award(id, points, note || undefined));
   }
 
   async recordVisit(id: string, _at: number, opts: { pin?: string } = {}): Promise<Member> {
@@ -516,8 +564,11 @@ export class VenueMemberStore implements MemberStore {
   async create(input: { phone: string; firstName?: string }, at: number) {
     return (await this.pick()).create(input, at);
   }
-  async update(id: string, patch: { firstName?: string }) {
+  async update(id: string, patch: MemberEdit) {
     return (await this.pick()).update(id, patch);
+  }
+  async award(id: string, points: number, note?: string) {
+    return (await this.pick()).award(id, points, note);
   }
   async recordVisit(id: string, at: number, opts?: { pin?: string }) {
     return (await this.pick()).recordVisit(id, at, opts);

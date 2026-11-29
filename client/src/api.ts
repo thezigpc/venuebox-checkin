@@ -5,7 +5,7 @@
 // staff pages use a bearer token kept in localStorage.
 
 import { bgUrl } from "@bargames/sdk/client";
-import type { AdminState, CheckInResponse, KioskList, KioskState, MediaList, MemberSearch, NewKioskInvite, PublicConfig, RevealedContact, Settings, StaffKiosk, Today } from "@checkin/shared";
+import type { AdminState, CheckInResponse, KioskList, KioskState, LiveFeed, MediaList, MemberEdit, MemberSearch, StaffMemberDetail, NewKioskInvite, PublicConfig, RevealedContact, Settings, StaffKiosk, Today } from "@checkin/shared";
 
 const TOKEN_KEY = "checkin.staffToken";
 
@@ -120,6 +120,22 @@ export const api = {
   members: (q: string) => request<MemberSearch>("GET", `/api/admin/members?q=${encodeURIComponent(q)}`),
   reveal: (id: string) => request<RevealedContact>("POST", `/api/admin/members/${id}/reveal`, {}),
   clearPin: (id: string) => request<{ ok: true }>("DELETE", `/api/admin/members/${id}/pin`),
+  member: (id: string) => request<StaffMemberDetail>("GET", `/api/admin/members/${id}`),
+  editMember: (id: string, edit: MemberEdit) => request<StaffMemberDetail>("PATCH", `/api/admin/members/${id}`, edit),
+  changePoints: (id: string, points: number, note: string) => request<StaffMemberDetail>("POST", `/api/admin/members/${id}/points`, { points, note }),
+  /** Waits (up to 20 s on the server) for check-ins and changes after `after`. */
+  async live(run: string, after: number, signal: AbortSignal): Promise<LiveFeed> {
+    let res: Response;
+    try {
+      res = await fetch(bgUrl(`/api/admin/live?run=${encodeURIComponent(run)}&after=${after}`), { headers: { authorization: `Bearer ${getToken()}` }, cache: "no-store", credentials: "same-origin", signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      throw new ApiError("Can't reach the server.", 0);
+    }
+    const json = (await res.json().catch(() => null)) as (LiveFeed & { error?: string }) | null;
+    if (!res.ok || !json) throw new ApiError(json?.error ?? `The server answered ${res.status}.`, res.status);
+    return json;
+  },
   deleteMember: (id: string) => request<{ visitsRemoved: number }>("DELETE", `/api/admin/members/${id}`),
   /** The members CSV, as a file to save. */
   async exportMembers(): Promise<{ blob: Blob; filename: string }> {

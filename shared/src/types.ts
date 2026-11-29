@@ -108,6 +108,48 @@ export interface StaffMember {
   blocked: boolean;
 }
 
+/** One member as the counter screen shows them: everything staff may see and change. */
+export interface StaffMemberDetail extends StaffMember {
+  handle?: string;
+  note: string;
+  tags: string[];
+  birthday: { month: number; day: number } | null;
+  /** When staff last saw ID; null if never. */
+  ageCheckedAt: string | null;
+  blockedReason: string;
+  /** Their last visits kept here (retention applies), newest first. */
+  recentVisits: { at: string; visit: number }[];
+  /** Changes to their points, newest first (the box keeps the last 50). */
+  pointsLog: { at: string; delta: number; note?: string; by: string }[];
+  /** "name": the app keeps the members itself, so only the first name can change here. */
+  editable: "all" | "name";
+}
+
+/**
+ * Something that just happened, for the counter screen: member ids only, never a number.
+ * "checkin": a kiosk or phone checked them in ("already": the same visit again).
+ * "updated": their record changed (a first name typed at the kiosk, a PIN, staff's edits).
+ * "removed": deleted.
+ */
+export interface LiveEvent {
+  seq: number;
+  kind: "checkin" | "updated" | "removed";
+  memberId: string;
+  at: string;
+  result?: "welcome" | "already";
+  visit?: number;
+  firstVisit?: boolean;
+  /** The kiosk's name, or "Phone". */
+  station?: string;
+}
+
+/** `run` changes when the server restarts; `seq` is the newest event's number. */
+export interface LiveFeed {
+  run: string;
+  seq: number;
+  events: LiveEvent[];
+}
+
 export interface MemberSearch {
   total: number;
   members: StaffMember[];

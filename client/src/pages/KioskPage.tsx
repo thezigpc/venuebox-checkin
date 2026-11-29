@@ -28,6 +28,7 @@ import { isOnBox, markSharedScreen } from "@bargames/sdk/client";
 import { formatTyping, isPin, MAX_FIRST_NAME, MAX_PIN, MAX_TYPED_DIGITS, MIN_PIN, parsePhone, type CheckInResponse, type KioskState } from "@checkin/shared";
 import { ApiError, kioskApi, logoUrl, slideUrl } from "../api";
 import { Qr } from "../Qr";
+import { useWakeLock } from "../wakeLock";
 import { useVenue } from "../useVenue";
 import { HomePage } from "./HomePage";
 
@@ -88,29 +89,6 @@ function Keypad({ onDigit, onDelete, onClear, disabled }: { onDigit: (d: string)
       </button>
     </div>
   );
-}
-
-/** Keeps the screen on while the page shows (a kiosk must not go to sleep). */
-function useWakeLock(on: boolean) {
-  useEffect(() => {
-    if (!on) return;
-    type Sentinel = { release(): Promise<void> };
-    const nav = navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<Sentinel> } };
-    let lock: Sentinel | undefined;
-    const wake = () => {
-      if (document.visibilityState !== "visible" || !nav.wakeLock) return;
-      nav.wakeLock.request("screen").then(
-        (l) => (lock = l),
-        () => undefined,
-      );
-    };
-    wake();
-    document.addEventListener("visibilitychange", wake);
-    return () => {
-      document.removeEventListener("visibilitychange", wake);
-      void lock?.release().catch(() => undefined);
-    };
-  }, [on]);
 }
 
 /** Wide enough for slides beside the keypad. */

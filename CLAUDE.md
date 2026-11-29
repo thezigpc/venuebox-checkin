@@ -37,6 +37,7 @@ means it's built for a box). It also runs standalone for development.
 ## Layout
 npm workspaces, TypeScript, Express 4, React 18 + Vite 5, Node 22, tests with `node:test` via tsx.
 - `shared/`: phone parsing/formatting/masking (`phone.ts`, libphonenumber-js), first names,
+  what staff may change about a member (`memberEdit.ts`),
   settings and their limits, the 4 AM day start, API types.
 - `server/`:
   - `app.ts`: routes, `station`/`isKiosk`/`phoneState`, the cookie, CSV export, retention sweep.
@@ -47,9 +48,11 @@ npm workspaces, TypeScript, Express 4, React 18 + Vite 5, Node 22, tests with `n
   - `checkin.ts`: the rules (repeat window, PINs, the per-check-in token for the name, a first
     PIN and the phone link). `hooks.ts`: `CheckInHooks`.
   - `bargames.ts`: the event name, venue name, time zone, country and opening hours.
+  - `live.ts`: the counter screen's feed (member ids only; long polling).
   - `media.ts`: the kiosk's slides and logo. Every upload is re-encoded with sharp (never kept
     as sent, never SVG); served to any screen from `/api/media` (posters, nothing personal).
-- `client/`: `/kiosk` KioskPage, `/admin` AdminPage (behind `StaffGate`), `/` KioskPage with
+- `client/`: `/kiosk` KioskPage, `/admin` AdminPage and `/counter` CounterPage (both behind
+  `StaffGate`; the counter is the staff's live screen), `/` KioskPage with
   `phone` (a patron's own phone; HomePage when it may not check in).
 
 ## Seams for later (search for `SEAM`)

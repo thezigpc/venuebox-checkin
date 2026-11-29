@@ -1,10 +1,28 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.4.0).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.5.0).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.4.0 (published 2026-11-29, not on the box yet).** The kiosk's look, set by staff in a new "Kiosk look" card:
+**0.5.0 (2026-11-29).** The **counter screen** (`/counter`): a staff tablet beside the kiosk.
+- Each check-in shows up as it happens (long polling `/api/admin/live`: plain requests that
+  wait up to 20 s, so nothing to set up on the gateway; 81 ms from the kiosk's tap to the
+  counter on the mock box). "Already checked in" shows too. An optional chime.
+- The member's record opens beside it: visits, points, member since, last visit, recent visits,
+  the points log, tags and the staff note. Masked contact, with "Show contact" (20 s, logged),
+  as on the staff page.
+- Staff change it there: first name, nickname, staff note, tags, birthday (month and day), ID
+  checked, points (quick ±1/5/10 or any amount with a reason; never below zero), block with a
+  reason and unblock, clear a PIN. All through `bg.members.update` and `award` (the box's
+  members; standalone only the first name changes, and the rest says so).
+- A new check-in never throws away an edit in progress: it waits in a banner ("Show them").
+  Changes made elsewhere (another staff screen, the name typed at the kiosk) show up live.
+- The feed carries member ids only, never a number or a name; the kiosk still never learns a
+  member's id. Behind the staff sign-in (on a box it renews by itself while the tablet is signed
+  in to the box admin). Staff still can't check anyone in from it.
+- The staff page links to it ("Counter screen").
+
+**0.4.0 (published 2026-11-29, on the venue box since 2026-11-29).** The kiosk's look, set by staff in a new "Kiosk look" card:
 - **Layout:** the keypad alone (the default), or slides beside it, on the left or the right. The
   slides take 58% of the width and turn every few seconds (3 to 120, default 8) with a fade; the
   keypad side is a 42% panel laid out like an upright screen. The slides keep turning through a
@@ -260,6 +278,14 @@ strips `basePath()` before it picks the page. The kiosk link staff copy is built
 page's own address, prefix included.
 
 ## Checked by hand on the mock box (`--base /checkin`, headless Chrome)
+- **0.5.0, the counter screen:** the counter at 1280×800 and the kiosk in a separate browser (a
+  box screen). A check-in on the kiosk reached the counter in 81 ms and opened the member; no
+  full number on the page. Staff set a nickname, a note, a tag and a birthday and saved, added 5
+  points, marked ID checked: all kept by the box, and the "just checked in" card took the new
+  nickname. A new patron checking in while a note was half typed showed "A new member just
+  checked in · Show them" and kept the typing. At 800×1280 nothing overflowed. No console
+  errors. (One bug found this way and fixed: an effect returned a value React took for its
+  cleanup, and the page crashed on the first keystroke.)
 - **0.4.0, the kiosk's look:** uploaded a logo and three posters (4:5, 16:9, square) as staff,
   set "Slides on the left" and 4 seconds. On a box screen at 1920×1080 the slides turned (the
   second one after 4 s), the keypad panel fit with the keypad ending 16 px above the bottom, a
@@ -299,7 +325,7 @@ Two bugs found this way and fixed: the staff page closed a new kiosk's link stra
 with the on-screen keyboard open the Done button moved as the keyboard closed mid-tap (the
 first-name step is now pinned to the top).
 
-## Tests (`npm test`: 98 pass)
+## Tests (`npm test`: 108 pass)
 - **Shared:** parsing by country, formatting as typed, masking, first names, settings limits,
   the 4 AM day start.
 - **Check-in:** first visit and name step, the repeat window (and the setting), invalid
@@ -314,6 +340,13 @@ first-name step is now pinned to the top).
 - **Kept across a restart:** members, visits, kiosks, and a kiosk's cookie; a half-written
   visit line.
 - **Hooks:** once per new visit, a throwing hook ignored.
+- **Counter screen:** only staff hear the feed or change a member (a kiosk isn't staff); a
+  check-in reaches a waiting screen at once (with "updated" for the kiosk's name step, which
+  doesn't tell the kiosk the id) and "already"; a quiet wait ends empty; an old run or a bad
+  number starts over; no number in the feed or the record; every field changed and cleared and
+  kept by the box; edits checked (ten bad ones); block with a reason stops check-ins, a reason
+  alone doesn't block anyone; points with a note, never below zero, newest first; PIN cleared
+  and deleted are heard; standalone only the first name changes (409 for the rest).
 - **Kiosk look:** the defaults; the layout and other choices checked; uploads and changes need
   staff (a kiosk isn't); a slide re-encoded to JPEG with no EXIF and at most 1920 px, served to any
   screen with `nosniff` and an immutable cache; an SVG, text, an empty body and a tiny image refused
@@ -364,7 +397,8 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
-- **0.4.0 is published** (2026-11-29): commit 91fddb0, "Publish image" run 46308319872, green
+- **0.4.0 is published** (2026-11-29, on the box the same day; GameBroker checked that sharp
+  loads and encodes inside the container): commit 91fddb0, "Publish image" run 46308319872, green
   in 46 s. An anonymous pull of the 0.4.0 manifest returned 200, digest
   `sha256:65914aa56d72da48749a9593a7db1ad182b1d9d401369a1b8a630ff802dcdfc5`. The first image
   with sharp in it: not yet run as a container (the workflow built it on linux/amd64, and the

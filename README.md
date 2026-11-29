@@ -33,6 +33,10 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
   the left or the right; up to 20 pictures, put in order, a few seconds each). The logo is one
   uploaded here or the venue's own, and with slides on but none uploaded, that side shows the
   logo large. Uploads are re-encoded, so nothing but the picture is kept.
+- **Counter screen** (`/counter`, staff): a tablet behind the counter that shows each
+  check-in as it happens, with the member's visits, points, tags and staff note. Staff change
+  them right there: names, nickname, note, tags, birthday, ID checked, points, block, clear a
+  PIN (on a box, which keeps the members).
 - **Otherwise only kiosks can check people in.**
   - A touch screen plugged into the box is a kiosk already. Put Check-in on it in the box
     admin; there's nothing to set up.

@@ -6,6 +6,8 @@
 // Staff:  /api/admin/*  behind the kit's admin sign-in (box staff sign-in, the box's password,
 //         or the app's own password standalone): today, members, kiosks, settings, the kiosk's
 //         look (slides, logo), export.
+//         The counter screen (/counter) is the staff's live view: /api/admin/live (long polling)
+//         and one member's record to change.
 // Media:  /api/media/*  the kiosk's slides and logo, for any screen (posters, nothing personal).
 //
 // Phone numbers and emails are personal data. They are never logged and never sent in an
@@ -20,6 +22,8 @@ import type { BarGames } from "@bargames/sdk/server";
 import { adminRouter, createAdminAuth, createJsonStore, log, serveSpa, type AdminAuth } from "@bargames/gamekit/server";
 import path from "node:path";
 import {
+  cleanMemberEdit,
+  cleanPointsChange,
   dayStart,
   DEFAULT_NAME,
   formatNational,
@@ -41,14 +45,16 @@ import {
   type Settings,
   type StaffKiosk,
   type StaffMember,
+  type StaffMemberDetail,
   type Today,
 } from "@checkin/shared";
 import { CHECKED_IN_EVENT, venueCountry, venueName, venueOpen, venueTimeZone } from "./bargames.js";
 import { CheckInService, type CheckInRefusal } from "./checkin.js";
 import type { CheckInHooks } from "./hooks.js";
 import { KIOSK_COOKIE, KIOSK_COOKIE_MAX_AGE_S, KioskRegistry, readCookie, type Kiosk, type KioskInvite } from "./kiosks.js";
+import { LiveFeed } from "./live.js";
 import { MAX_SLIDES, MAX_UPLOAD_MB, MediaStore, UploadError } from "./media.js";
-import { JsonMemberStore, MemberError, VenueMemberStore, type Member, type MemberStore } from "./members.js";
+import { BOX_ONLY_MESSAGE, JsonMemberStore, MemberError, VenueMemberStore, type Member, type MemberStore } from "./members.js";
 import { WindowLimiter } from "./rateLimit.js";
 import { VisitLog } from "./visits.js";
 
@@ -67,6 +73,8 @@ export interface AppOptions {
   sweepMs?: number;
   /** SEAM (for later): rewards, SMS. Empty for now. */
   hooks?: readonly CheckInHooks[];
+  /** How long the counter screen's "anything new?" waits (default 20 s). */
+  liveWaitMs?: number;
 }
 
 export interface CheckInApp {
@@ -154,6 +162,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   const limiter = new WindowLimiter(now);
   const media = new MediaStore(o.dataDir, json, now);
   await media.init();
+  const feed = new LiveFeed(now);
 
   const service = new CheckInService({
     members,
@@ -426,6 +435,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
         return void res.status(status).json(body);
       }
       if (k.phone) limiter.record(`phone-ok:${k.id}`);
+      feed.push({ kind: "checkin", memberId: r.member.id, result: r.result, visit: r.visit, firstVisit: r.firstVisit, station: k.phone ? "Phone" : k.name });
       if (r.result === "welcome") {
         if (!k.boxScreen && !k.phone) void kiosks.used(k.id).catch(() => undefined);
         log.info("checkin", "checked in", { memberId: r.member.id, visit: r.visit, firstVisit: r.firstVisit, kioskId: k.id });
@@ -460,11 +470,19 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       }),
     );
 
-  extra("/name", (k, body) => service.setFirstName(body.token, k.id, body.firstName));
+  // The counter screen hears whose record changed; the kiosk isn't told the member's id.
+  extra("/name", async (k, body) => {
+    const r = await service.setFirstName(body.token, k.id, body.firstName);
+    if (!r.ok) return r;
+    feed.push({ kind: "updated", memberId: r.memberId });
+    return { ok: true, firstName: r.firstName };
+  });
   extra("/pin", async (k, body) => {
     const r = await service.setPin(body.token, k.id, body.pin);
-    if (r.ok) log.info("checkin", "PIN set", { kioskId: k.id });
-    return r;
+    if (!r.ok) return r;
+    log.info("checkin", "PIN set", { kioskId: k.id });
+    feed.push({ kind: "updated", memberId: r.memberId });
+    return { ok: true };
   });
   // A kiosk shows the link as a QR; a phone opens it itself and comes back to the app's page.
   extra("/link", (k, body) => service.phoneLink(body.token, k.id, k.phone ? "/?linked=1" : undefined));
@@ -512,6 +530,101 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     }),
   );
 
+  // ---- the counter screen: what just happened, and one member's record.
+  admin.get(
+    "/live",
+    safe(async (req, res) => {
+      const gone = new AbortController();
+      res.on("close", () => gone.abort());
+      const body = await feed.next(String(req.query.run ?? ""), Number(req.query.after ?? -1), o.liveWaitMs ?? 20_000, gone.signal);
+      if (!res.writableEnded && !gone.signal.aborted) res.json(body);
+    }),
+  );
+
+  const staffDetail = async (m: Member): Promise<StaffMemberDetail> => ({
+    ...staffMember(m),
+    ...(m.handle ? { handle: m.handle } : {}),
+    note: m.note ?? "",
+    tags: m.tags ?? [],
+    birthday: m.birthday ?? null,
+    ageCheckedAt: m.ageCheckedAt ?? null,
+    blockedReason: m.blockedReason ?? "",
+    recentVisits: visits.ofMember(m.id, 10).map((v) => ({ at: new Date(v.at).toISOString(), visit: v.n })),
+    pointsLog: [...(m.pointsLog ?? [])].reverse().slice(0, 10),
+    editable: (await members.where().catch(() => "local" as const)) === "box" ? "all" : "name",
+  });
+  const memberParam = async (req: Request, res: Response): Promise<Member | undefined> => {
+    const id = String(req.params.id);
+    const m = MEMBER_ID.test(id) ? await members.get(id) : undefined;
+    if (!m) res.status(404).json({ ok: false, error: "That member is gone." });
+    return m;
+  };
+  /** The box's refusals, in words for staff. 503 (the box away) goes to the error handler. */
+  const memberRefusal = (err: unknown, res: Response, about: "edit" | "points"): boolean => {
+    if (!(err instanceof MemberError) || err.status >= 500) return false;
+    const status = err.status === 404 ? 404 : err.status === 409 ? 409 : 400;
+    const error =
+      err.status === 404
+        ? "That member is gone."
+        : err.message === BOX_ONLY_MESSAGE
+          ? err.message
+          : about === "points" && err.status === 409
+            ? "They don't have that many points."
+            : err.status === 409
+              ? "Another member already has that."
+              : "The box didn't take that change. Check the values and try again.";
+    res.status(status).json({ ok: false, error });
+    return true;
+  };
+
+  admin.get(
+    "/members/:id",
+    safe(async (req, res) => {
+      const m = await memberParam(req, res);
+      if (m) res.json(await staffDetail(m));
+    }),
+  );
+
+  admin.patch(
+    "/members/:id",
+    safe(async (req, res) => {
+      const edit = cleanMemberEdit(req.body);
+      if (!edit.ok) return void res.status(400).json({ ok: false, error: edit.error });
+      if (!(await memberParam(req, res))) return;
+      let m: Member | undefined;
+      try {
+        m = await members.update(String(req.params.id), edit.value);
+      } catch (err) {
+        if (memberRefusal(err, res, "edit")) return;
+        throw err;
+      }
+      if (!m) return void res.status(404).json({ ok: false, error: "That member is gone." });
+      // Which fields, never their values.
+      log.info("admin", "member changed by staff", { memberId: m.id, fields: Object.keys(edit.value).join(",") });
+      feed.push({ kind: "updated", memberId: m.id });
+      res.json(await staffDetail(m));
+    }),
+  );
+
+  admin.post(
+    "/members/:id/points",
+    safe(async (req, res) => {
+      const change = cleanPointsChange(req.body);
+      if (!change.ok) return void res.status(400).json({ ok: false, error: change.error });
+      if (!(await memberParam(req, res))) return;
+      let m: Member;
+      try {
+        m = await members.award(String(req.params.id), change.value.points, change.value.note);
+      } catch (err) {
+        if (memberRefusal(err, res, "points")) return;
+        throw err;
+      }
+      log.info("admin", "points changed by staff", { memberId: m.id, points: change.value.points });
+      feed.push({ kind: "updated", memberId: m.id });
+      res.json(await staffDetail(m));
+    }),
+  );
+
   // Staff see a full number only by asking for this one member's, and the ask is logged.
   admin.post(
     "/members/:id/reveal",
@@ -533,6 +646,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       if (!MEMBER_ID.test(id) || !(await members.get(id))) return void res.status(404).json({ ok: false, error: "That member is gone." });
       await members.clearPin(id);
       log.info("privacy", "PIN cleared by staff", { memberId: id });
+      feed.push({ kind: "updated", memberId: id });
       res.json({ ok: true });
     }),
   );
@@ -547,6 +661,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       });
       if (r === null) return void res.status(404).json({ ok: false, error: "That member is gone." });
       log.info("privacy", "member deleted", { memberId: id, visits: r });
+      feed.push({ kind: "removed", memberId: id });
       res.json({ ok: true, visitsRemoved: r });
     }),
   );
@@ -722,6 +837,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     getSettings: effective,
     sweep,
     close: () => {
+      feed.close();
       clearInterval(sweeper);
       auth.close();
     },

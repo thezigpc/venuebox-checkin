@@ -1056,6 +1056,7 @@ function StaffPage({ staff }: { staff: Staff }) {
       <header className="host-header">
         <h1>Check-in</h1>
         <nav>
+          <a href={bgUrl("/counter")}>Counter screen</a>
           <a href={bgUrl("/kiosk")} target="_blank" rel="noreferrer">
             Kiosk page
           </a>
