@@ -356,8 +356,9 @@ The three from building 0.2.0 were answered in SDK 0.23.0: `access().box`,
 `bg.members.getMany(ids)`, and `at` on `recordVisit` (see 0.2.1 at the top for why the last
 one isn't used).
 
-**Open (asked 2026-11-29):** a touch screen on a paired native client (the desktop or Android
-Venuebox app) should count as a box screen: `bg.screen(req)` with `touch`, through a device
-credential, and the box should offer `/kiosk` on it. The client gets a kiosk or lock mode.
-`isKiosk` already accepts any `bg.screen`, so Check-in should need no change; retest when it
-lands.
+**Done on the box (box 0.36.0, 2026-11-29; no SDK change):** a screen on a paired Venuebox
+app, with Touch switched on in the box's TVs page, gets the signed `bg_screen` cookie in the
+app's web view. So `bg.screen(req)` works there as it does for a screen plugged into the box,
+and `isKiosk` takes it with no setup. Check-in needed no change (88 tests pass, box-screen
+kiosk included). The desktop app's side (setting the cookie, kiosk and lock mode, reporting
+touch) is being built in its own session; Android comes later.
