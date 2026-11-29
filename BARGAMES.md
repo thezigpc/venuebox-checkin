@@ -354,4 +354,10 @@ touch-only table views; `ctx.venue.country`. Casting with a path isn't needed an
 
 The three from building 0.2.0 were answered in SDK 0.23.0: `access().box`,
 `bg.members.getMany(ids)`, and `at` on `recordVisit` (see 0.2.1 at the top for why the last
-one isn't used). Nothing is open.
+one isn't used).
+
+**Open (asked 2026-11-29):** a touch screen on a paired native client (the desktop or Android
+Venuebox app) should count as a box screen: `bg.screen(req)` with `touch`, through a device
+credential, and the box should offer `/kiosk` on it. The client gets a kiosk or lock mode.
+`isKiosk` already accepts any `bg.screen`, so Check-in should need no change; retest when it
+lands.
