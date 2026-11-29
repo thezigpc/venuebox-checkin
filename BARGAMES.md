@@ -4,12 +4,12 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.3.1 (published 2026-11-29).** A grace period for "Phones only during opening hours": staff set
+**0.3.1 (published 2026-11-29, on the venue box since 2026-11-29).** A grace period for "Phones only during opening hours": staff set
 how many minutes before opening phones may start, and after closing they may keep going (each 0
 to 240, default 0; passed to `venueOpen` as its margin). Tested at the edges (60 minutes before a
 9 PM opening allows 8 PM, 59 doesn't; the same after closing).
 
-**0.3.0 (published 2026-11-29, on the venue box since 2026-11-29).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
+**0.3.0 (published 2026-11-29).** SDK 0.24.0 (box 0.35.0): **phones can check in**.
 - Two staff settings, both off by default: "Phones can check in" and "Phones only during
   opening hours". See "Who can check people in" below.
 - At the venue means `bg.onSiteVia(req)` is "local" or "venue-ip"; a whitelisted address doesn't
@@ -342,7 +342,8 @@ first-name step is now pinned to the top).
 - **0.2.1 is published** (2026-11-29): commit 2a81612, "Publish image" run 46230833559. An
   anonymous pull of the 0.2.1 manifest returned 200, digest
   `sha256:541135b3076a9e164a8619e2d1c07832aa6ebedc1034df25aeb5c4ee2942cf1a`.
-- 0.3.0 is on the venue box (box 0.35.0) since 2026-11-29, installed by GameBroker. Phone check-in needs box 0.35.0 (older boxes: phones get the
+- 0.3.1 is on the venue box (box 0.35.0) since 2026-11-29, installed by GameBroker (0.3.0
+  before it, the same day). Phone check-in needs box 0.35.0 (older boxes: phones get the
   box's "on site" word, and the hours switch does nothing). 0.2.0 needs box 0.33.0 for members (it runs on older boxes with
   its own file), and the venue's OK under Settings → Members.
 
