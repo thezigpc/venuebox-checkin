@@ -4,7 +4,7 @@
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
 
-**0.4.0 (2026-11-29).** The kiosk's look, set by staff in a new "Kiosk look" card:
+**0.4.0 (published 2026-11-29, not on the box yet).** The kiosk's look, set by staff in a new "Kiosk look" card:
 - **Layout:** the keypad alone (the default), or slides beside it, on the left or the right. The
   slides take 58% of the width and turn every few seconds (3 to 120, default 8) with a fade; the
   keypad side is a 42% panel laid out like an upright screen. The slides keep turning through a
@@ -364,6 +364,11 @@ first-name step is now pinned to the top).
 - **0.2.0 is published** (2026-11-29): commit 9ffcb5d, "Publish image" run 46229141178, green
   in 40 s. An anonymous pull of the 0.2.0 manifest returned 200, digest
   `sha256:e967beea4ef5fa8cbb5878028005702193410b317530faa6615bc5f73a3cb5d3`.
+- **0.4.0 is published** (2026-11-29): commit 91fddb0, "Publish image" run 46308319872, green
+  in 46 s. An anonymous pull of the 0.4.0 manifest returned 200, digest
+  `sha256:65914aa56d72da48749a9593a7db1ad182b1d9d401369a1b8a630ff802dcdfc5`. The first image
+  with sharp in it: not yet run as a container (the workflow built it on linux/amd64, and the
+  lockfile carries sharp's linux-x64 build).
 - **0.3.1 is published** (2026-11-29): commit ffac2f8, "Publish image" run 46294843892, green
   in 45 s. An anonymous pull of the 0.3.1 manifest returned 200, digest
   `sha256:1581f7f4995e68eb2616dbc363e06deeab195dac6700a3c05bc98b9da351ce8d`.
