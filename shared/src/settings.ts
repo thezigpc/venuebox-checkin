@@ -20,7 +20,18 @@ export interface Settings {
   hoursEarlyMin: number;
   /** …and keep going this many minutes after closing. */
   hoursLateMin: number;
+  /** How a kiosk looks: the keypad alone, or slides beside it (staff upload them). */
+  layout: KioskLayout;
+  /** How long each slide shows. */
+  slideSeconds: number;
+  /** The logo on the kiosk: the one uploaded here, else the venue's (box admin, Branding). */
+  showLogo: boolean;
+  /** The venue's name on the kiosk, next to or under the logo. */
+  showName: boolean;
 }
+
+export const LAYOUTS = ["keypad", "slides-left", "slides-right"] as const;
+export type KioskLayout = (typeof LAYOUTS)[number];
 
 export const DEFAULT_NAME = "Check-in";
 
@@ -33,15 +44,20 @@ export const DEFAULT_SETTINGS: Settings = {
   hoursOnly: false,
   hoursEarlyMin: 0,
   hoursLateMin: 0,
+  layout: "keypad",
+  slideSeconds: 8,
+  showLogo: true,
+  showName: true,
 };
 
-const SWITCHES = ["phoneCheckIn", "hoursOnly"] as const satisfies readonly (keyof Settings)[];
+const SWITCHES = ["phoneCheckIn", "hoursOnly", "showLogo", "showName"] as const satisfies readonly (keyof Settings)[];
 
 export const LIMITS = {
   repeatWindowHours: [1, 24],
   retentionDays: [30, 1825],
   hoursEarlyMin: [0, 240],
   hoursLateMin: [0, 240],
+  slideSeconds: [3, 120],
 } as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>;
 
 export const MAX_NAME_SETTING = 60;
@@ -53,6 +69,7 @@ const LABELS: Record<keyof typeof LIMITS, string> = {
   retentionDays: "Days to keep visits",
   hoursEarlyMin: "Minutes before opening",
   hoursLateMin: "Minutes after closing",
+  slideSeconds: "Seconds per slide",
 };
 
 /** Applies a patch from the staff page; refuses out-of-range values with a message. */
@@ -71,6 +88,10 @@ export function mergeSettings(current: Settings, patch: unknown): SettingsResult
     if (p[key] === undefined) continue;
     if (typeof p[key] !== "boolean") return { ok: false, error: "That switch is on or off." };
     next[key] = p[key];
+  }
+  if (p.layout !== undefined) {
+    if (!LAYOUTS.includes(p.layout as KioskLayout)) return { ok: false, error: "Choose a layout from the list." };
+    next.layout = p.layout as KioskLayout;
   }
   if (p.country !== undefined) {
     if (!isCountry(p.country)) return { ok: false, error: "Choose a country from the list." };

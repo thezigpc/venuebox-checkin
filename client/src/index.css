@@ -211,8 +211,8 @@ select {
   display: none;
 }
 .k-logo {
-  max-height: calc(var(--k) * 9);
-  max-width: calc(var(--k) * 30);
+  max-height: calc(var(--k) * 12);
+  max-width: calc(var(--k) * 44);
   object-fit: contain;
 }
 .k-venue {
@@ -450,6 +450,129 @@ select {
   .k-center .k-sub {
     max-width: calc(var(--k) * 88);
   }
+}
+
+/* ------------------------------------------------------------------ kiosk with slides
+   The slides take 58% of the width; the patron's side is a 42% panel laid out like an upright
+   screen (the same rules as above), with --k from the panel instead of the whole screen. */
+.k-slides {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 58vw;
+  overflow: hidden;
+  background: #000;
+}
+.k-slides-left {
+  left: 0;
+}
+.k-slides-right {
+  right: 0;
+}
+.k-slide {
+  position: absolute;
+  inset: 0;
+}
+.k-slide.is-new {
+  animation: k-fade 0.9s ease both;
+}
+@keyframes k-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* A slide of any shape fills its side: the poster whole, over a blurred copy of itself. */
+.k-slide img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.k-slide-fill {
+  object-fit: cover;
+  filter: blur(36px) brightness(0.45);
+  transform: scale(1.15);
+}
+.k-slide-img {
+  object-fit: contain;
+}
+.k-slides-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4vh;
+  padding: 8vh 5vw;
+  background: var(--surface);
+}
+.k-big-logo {
+  max-width: 85%;
+  max-height: 62vh;
+  object-fit: contain;
+}
+.k-big-name {
+  font-size: 6.5vh;
+  font-weight: 700;
+  color: var(--accent);
+  text-align: center;
+  text-wrap: balance;
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-slide.is-new {
+    animation: none;
+  }
+}
+
+.kiosk.k-panel {
+  --k: min(0.42vw, 0.625vh);
+  width: 42vw;
+  padding: calc(var(--k) * 5) calc(var(--k) * 6);
+}
+.kiosk.k-panel-right {
+  left: auto;
+}
+.kiosk.k-panel-left {
+  right: auto;
+}
+.k-panel.k-split {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: calc(var(--k) * 4);
+}
+.k-panel .k-side {
+  width: calc(var(--k) * 86);
+  gap: calc(var(--k) * 2);
+  text-align: center;
+}
+.k-panel .k-brand {
+  justify-content: center;
+}
+.k-panel .k-number {
+  justify-content: center;
+  height: calc(var(--k) * 14);
+}
+.k-panel .k-link {
+  align-self: center;
+}
+.k-panel .keypad {
+  grid-template-columns: repeat(3, calc(var(--k) * 27));
+  grid-auto-rows: calc(var(--k) * 15.5);
+}
+/* The panel is narrower than a whole screen: the logo gets the room the keys gave up. */
+.k-panel .k-logo {
+  max-height: calc(var(--k) * 16);
+  max-width: calc(var(--k) * 62);
+}
+.k-panel .k-fine {
+  font-size: calc(var(--k) * 2.9);
+}
+.k-panel.k-center h1,
+.k-panel.k-center .k-sub {
+  max-width: calc(var(--k) * 88);
 }
 
 /* ------------------------------------------------------------------ staff (/admin) */
@@ -712,4 +835,166 @@ select {
   display: grid;
   gap: 0.75rem;
   padding-left: 1.85rem;
+}
+
+/* ------------------------------------------------------------------ staff: kiosk look */
+.look h3 {
+  margin: 0.75rem 0 0;
+}
+.look .layouts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.look .layouts legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+.layout-choice {
+  position: relative;
+  gap: 0.3rem;
+  padding: 0.7rem;
+  border: 2px solid var(--line);
+  border-radius: calc(var(--radius) * 0.7);
+  cursor: pointer;
+}
+.layout-choice.is-on {
+  border-color: var(--primary);
+}
+.layout-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.layout-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* A little picture of the screen: slides are the striped block, the keypad the dotted one. */
+.layout-pic {
+  display: flex;
+  gap: 4px;
+  height: 46px;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.layout-pic i,
+.layout-pic b {
+  border-radius: 3px;
+}
+.layout-pic i {
+  flex: 58;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 55%, transparent) 0 6px, color-mix(in srgb, var(--accent) 25%, transparent) 6px 12px);
+}
+.layout-pic b {
+  flex: 42;
+  background: radial-gradient(circle, color-mix(in srgb, var(--primary) 80%, transparent) 2px, transparent 2.5px) 0 0 / 9px 9px, color-mix(in srgb, var(--text) 8%, transparent);
+}
+.layout-keypad i {
+  display: none;
+}
+.layout-slides-right i {
+  order: 2;
+}
+.logo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+}
+.logo-box {
+  display: grid;
+  place-items: center;
+  width: 160px;
+  height: 100px;
+  padding: 8px;
+  border-radius: calc(var(--radius) * 0.6);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.logo-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.logo-actions,
+.slide-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 220px;
+}
+.logo-actions .small {
+  flex-basis: 100%;
+}
+.slide-add {
+  flex: none;
+}
+/* A file input dressed as a button. */
+.file-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border-radius: calc(var(--radius) * 0.7);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+  cursor: pointer;
+}
+.file-button input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-button:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.file-button.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.slide-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.slide-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.slide-list img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: calc(var(--radius) * 0.5);
+  background: #000;
+}
+.slide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.slide-actions button {
+  min-height: 40px;
+  padding: 0.35rem 0.7rem;
+}
+.slide-actions .confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
 }

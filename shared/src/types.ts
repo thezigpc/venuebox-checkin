@@ -1,7 +1,34 @@
 // What travels between the server and the pages. Full phone numbers and emails appear in
 // exactly one place: RevealedContact, which staff ask for on purpose.
 
-import type { Settings } from "./settings.js";
+import type { KioskLayout, Settings } from "./settings.js";
+
+/** What the kiosk shows besides the keypad. Images are served from /api/media (not personal). */
+export interface KioskLook {
+  layout: KioskLayout;
+  slideSeconds: number;
+  /** Slide ids, in order: /api/media/slides/<id>.jpg. */
+  slides: string[];
+  /** The logo uploaded in Check-in: /api/media/logo/<id>.png. Null: the venue's, if any. */
+  logo: string | null;
+  showLogo: boolean;
+  showName: boolean;
+}
+
+/** A slide or the logo, as the staff page lists them. */
+export interface MediaItem {
+  id: string;
+  width: number;
+  height: number;
+  addedAt: string;
+}
+
+export interface MediaList {
+  slides: MediaItem[];
+  logo: MediaItem | null;
+  maxSlides: number;
+  maxUploadMb: number;
+}
 
 export interface PublicConfig {
   gameName: string;
@@ -20,6 +47,7 @@ export interface KioskState {
   country: string;
   /** The client build the server is serving: a kiosk left on for weeks reloads when it changes. */
   build: string;
+  look: KioskLook;
 }
 
 export type CheckInResponse =

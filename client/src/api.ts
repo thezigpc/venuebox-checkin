@@ -5,7 +5,7 @@
 // staff pages use a bearer token kept in localStorage.
 
 import { bgUrl } from "@bargames/sdk/client";
-import type { AdminState, CheckInResponse, KioskList, KioskState, MemberSearch, NewKioskInvite, PublicConfig, RevealedContact, Settings, StaffKiosk, Today } from "@checkin/shared";
+import type { AdminState, CheckInResponse, KioskList, KioskState, MediaList, MemberSearch, NewKioskInvite, PublicConfig, RevealedContact, Settings, StaffKiosk, Today } from "@checkin/shared";
 
 const TOKEN_KEY = "checkin.staffToken";
 
@@ -67,6 +67,29 @@ export interface AuthStatus {
   setupAllowed?: boolean;
 }
 
+/** The kiosk's slides and logo (public: the venue's posters). */
+export const slideUrl = (id: string) => bgUrl(`/api/media/slides/${id}.jpg`);
+export const logoUrl = (id: string) => bgUrl(`/api/media/logo/${id}.png`);
+
+/** Sends an image file as it is; the server checks and re-encodes it. */
+async function upload(path: string, file: File): Promise<MediaList> {
+  let res: Response;
+  try {
+    res = await fetch(bgUrl(path), {
+      method: "POST",
+      headers: { authorization: `Bearer ${getToken()}`, "content-type": file.type || "application/octet-stream" },
+      body: file,
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError("Can't reach the server. Check the connection and try again.", 0);
+  }
+  const json = (await res.json().catch(() => null)) as (MediaList & { error?: string }) | null;
+  if (!res.ok || !json) throw new ApiError(json?.error ?? `The server answered ${res.status}.`, res.status);
+  return json;
+}
+
 /** The kiosk's calls: no staff token, only the kiosk cookie. */
 export const kioskApi = {
   me: (renew = false) => request<KioskState>("GET", `/api/kiosk/me${renew ? "?renew=1" : ""}`, undefined, false),
@@ -114,6 +137,13 @@ export const api = {
   cancelInvite: (id: string) => request<KioskList>("DELETE", `/api/admin/kiosks/invites/${id}`),
   renameKiosk: (id: string, name: string) => request<{ kiosk: StaffKiosk }>("PUT", `/api/admin/kiosks/${id}`, { name }),
   revokeKiosk: (id: string) => request<KioskList>("DELETE", `/api/admin/kiosks/${id}`),
+
+  media: () => request<MediaList>("GET", "/api/admin/media"),
+  uploadSlide: (file: File) => upload("/api/admin/media/slides", file),
+  uploadLogo: (file: File) => upload("/api/admin/media/logo", file),
+  orderSlides: (ids: string[]) => request<MediaList>("PUT", "/api/admin/media/slides/order", { ids }),
+  deleteSlide: (id: string) => request<MediaList>("DELETE", `/api/admin/media/slides/${id}`),
+  deleteLogo: () => request<MediaList>("DELETE", "/api/admin/media/logo"),
 
   state: () => request<AdminState>("GET", "/api/admin/state"),
   saveSettings: (patch: Partial<Settings>) => request<{ value: Settings }>("PUT", "/api/admin/settings", patch),

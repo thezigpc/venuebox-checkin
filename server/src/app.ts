@@ -4,7 +4,9 @@
 //         code), and checks people in. Everything but "me" and "claim" needs a kiosk, or (when
 //         staff turned phone check-in on) a phone at the venue.
 // Staff:  /api/admin/*  behind the kit's admin sign-in (box staff sign-in, the box's password,
-//         or the app's own password standalone): today, members, kiosks, settings, export.
+//         or the app's own password standalone): today, members, kiosks, settings, the kiosk's
+//         look (slides, logo), export.
+// Media:  /api/media/*  the kiosk's slides and logo, for any screen (posters, nothing personal).
 //
 // Phone numbers and emails are personal data. They are never logged and never sent in an
 // event, and the only response that carries a full one is the staff's "reveal" (and the
@@ -29,7 +31,9 @@ import {
   type AdminState,
   type CheckInResponse,
   type KioskList,
+  type KioskLook,
   type KioskState,
+  type MediaList,
   type MemberSearch,
   type NewKioskInvite,
   type PublicConfig,
@@ -43,6 +47,7 @@ import { CHECKED_IN_EVENT, venueCountry, venueName, venueOpen, venueTimeZone } f
 import { CheckInService, type CheckInRefusal } from "./checkin.js";
 import type { CheckInHooks } from "./hooks.js";
 import { KIOSK_COOKIE, KIOSK_COOKIE_MAX_AGE_S, KioskRegistry, readCookie, type Kiosk, type KioskInvite } from "./kiosks.js";
+import { MAX_SLIDES, MAX_UPLOAD_MB, MediaStore, UploadError } from "./media.js";
 import { JsonMemberStore, MemberError, VenueMemberStore, type Member, type MemberStore } from "./members.js";
 import { WindowLimiter } from "./rateLimit.js";
 import { VisitLog } from "./visits.js";
@@ -147,6 +152,8 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
   const kiosks = new KioskRegistry(json, now);
   await kiosks.init();
   const limiter = new WindowLimiter(now);
+  const media = new MediaStore(o.dataDir, json, now);
+  await media.init();
 
   const service = new CheckInService({
     members,
@@ -311,6 +318,25 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
     }),
   );
 
+  // ----------------------------------------------------------------- media
+  const look = (): KioskLook => {
+    const m = media.list();
+    return { layout: settings.layout, slideSeconds: settings.slideSeconds, slides: m.slides.map((s) => s.id), logo: m.logo?.id ?? null, showLogo: settings.showLogo, showName: settings.showName };
+  };
+  // An id is new for every upload, so a screen may keep an image for good.
+  for (const kind of ["slide", "logo"] as const) {
+    const ext = kind === "slide" ? "jpg" : "png";
+    app.get(`/api/media/${kind === "slide" ? "slides" : "logo"}/:file`, (req, res) => {
+      const m = new RegExp(`^([a-f0-9]{16})\.${ext}$`).exec(String(req.params.file));
+      const file = m ? media.file(kind, m[1]) : undefined;
+      if (!file) return void res.status(404).json({ ok: false, error: "Not found." });
+      res.set({ "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" });
+      res.type(ext).sendFile(file, (err) => {
+        if (err && !res.headersSent) res.status(404).json({ ok: false, error: "Not found." });
+      });
+    });
+  }
+
   // ----------------------------------------------------------------- kiosk
   const kiosk = express.Router();
   kiosk.use(express.json({ limit: "2kb" }));
@@ -330,7 +356,7 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       if (own && req.query.renew === "1") res.append("Set-Cookie", kioskCookie(req, kiosks.cookieFor(own), KIOSK_COOKIE_MAX_AGE_S));
       else if (!own && had) res.append("Set-Cookie", kioskCookie(req, "", 0));
       await refreshCountry();
-      const body: KioskState = { kiosk: k ? { name: k.name, boxScreen: k.boxScreen } : null, phone: await phoneState(req), gameName: await displayName(), country: effective().country, build };
+      const body: KioskState = { kiosk: k ? { name: k.name, boxScreen: k.boxScreen } : null, phone: await phoneState(req), gameName: await displayName(), country: effective().country, build, look: look() };
       res.json(body);
     }),
   );
@@ -614,6 +640,57 @@ export async function createApp(o: AppOptions): Promise<CheckInApp> {
       // A shorter retention takes effect now, not at the next hourly sweep.
       await sweep();
       res.json({ ok: true, value: effective() });
+    }),
+  );
+
+  // The kiosk's look: slides and a logo, uploaded as the raw image (re-encoded in media.ts).
+  const mediaList = (): MediaList => ({ ...media.list(), maxSlides: MAX_SLIDES, maxUploadMb: MAX_UPLOAD_MB });
+  const rawImage = express.raw({ type: () => true, limit: `${MAX_UPLOAD_MB}mb` });
+  const upload = (store: (b: Buffer) => Promise<unknown>, what: string) => [
+    (req: Request, res: Response, next: (err?: unknown) => void) => {
+      const declared = Number(req.get("content-length"));
+      if (Number.isFinite(declared) && declared > MAX_UPLOAD_MB * 1024 * 1024) return void res.status(413).json({ ok: false, error: `That image is over ${MAX_UPLOAD_MB} MB.` });
+      rawImage(req, res, (err?: unknown) => {
+        if (!err) return next();
+        const tooBig = (err as { type?: string }).type === "entity.too.large";
+        res.status(tooBig ? 413 : 400).json({ ok: false, error: tooBig ? `That image is over ${MAX_UPLOAD_MB} MB.` : "The image didn't arrive in one piece. Try again." });
+      });
+    },
+    safe(async (req: Request, res: Response) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) return void res.status(400).json({ ok: false, error: "No image in the upload." });
+      try {
+        await store(req.body);
+      } catch (err) {
+        if (err instanceof UploadError) return void res.status(415).json({ ok: false, error: err.message });
+        throw err;
+      }
+      log.info("admin", `${what} uploaded`);
+      res.json({ ok: true, ...mediaList() });
+    }),
+  ];
+  admin.get("/media", (_req, res) => void res.json({ ok: true, ...mediaList() }));
+  admin.post("/media/slides", ...upload((b) => media.addSlide(b), "slide"));
+  admin.post("/media/logo", ...upload((b) => media.setLogo(b), "logo"));
+  admin.put(
+    "/media/slides/order",
+    safe(async (req, res) => {
+      if (!(await media.order(req.body?.ids))) return void res.status(400).json({ ok: false, error: "The slides changed meanwhile. Reload the page." });
+      res.json({ ok: true, ...mediaList() });
+    }),
+  );
+  admin.delete(
+    "/media/slides/:id",
+    safe(async (req, res) => {
+      if (!(await media.removeSlide(String(req.params.id)))) return void res.status(404).json({ ok: false, error: "That slide is already gone." });
+      log.info("admin", "slide deleted");
+      res.json({ ok: true, ...mediaList() });
+    }),
+  );
+  admin.delete(
+    "/media/logo",
+    safe(async (_req, res) => {
+      await media.removeLogo();
+      res.json({ ok: true, ...mediaList() });
     }),
   );
 

@@ -29,6 +29,10 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
   hours. A second switch allows it only while the venue is open, by the opening hours set in
   the box admin under Venue (box 0.35.0), with a grace period staff choose before opening
   and after closing. Kiosks can always check in.
+- **Kiosk look** (staff page): the keypad alone, or the venue's slides turning beside it (on
+  the left or the right; up to 20 pictures, put in order, a few seconds each). The logo is one
+  uploaded here or the venue's own, and with slides on but none uploaded, that side shows the
+  logo large. Uploads are re-encoded, so nothing but the picture is kept.
 - **Otherwise only kiosks can check people in.**
   - A touch screen plugged into the box is a kiosk already. Put Check-in on it in the box
     admin; there's nothing to set up.
@@ -40,7 +44,7 @@ Clover can open their tab. Rewards, SMS sign-up and a member's own profile page 
 - **Staff page** (`/admin`): today's check-ins with the count, members (search by the last 4
   digits or a name), kiosks (add, rename, revoke) and settings (how long before the same
   number counts as a new visit, the country, how long visits are kept, phone check-in and
-  opening hours).
+  opening hours), and the kiosk's look.
 - **Privacy:** numbers are stored in E.164 and shown masked (`(•••) •••-0142`). Staff reveal
   one member's number on purpose. Numbers and emails are never logged and never sent in an
   event. Staff can delete a member with their visits, and the owner can export members as a

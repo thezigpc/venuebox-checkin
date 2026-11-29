@@ -1,8 +1,25 @@
 # Bar Games integration: Check-in (app)
 
-**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.3.1).** A patron types their phone
+**Level 2, `kind: "app"`, SDK 0.24.0, game kit 0.10.6 (0.4.0).** A patron types their phone
 number on a kiosk and is welcomed; staff see who checked in. Built for the box: it uses the
 box's screens, the box's members, staff sign-in through the box and the box's admin password.
+
+**0.4.0 (2026-11-29).** The kiosk's look, set by staff in a new "Kiosk look" card:
+- **Layout:** the keypad alone (the default), or slides beside it, on the left or the right. The
+  slides take 58% of the width and turn every few seconds (3 to 120, default 8) with a fade; the
+  keypad side is a 42% panel laid out like an upright screen. The slides keep turning through a
+  whole check-in. Upright screens and patrons' phones always get the keypad alone.
+- **Slides:** staff upload up to 20 pictures (JPG, PNG or WebP, 15 MB each), put them in order
+  and delete them. A picture of any shape is shown whole over a blurred copy of itself.
+- **Logo:** one uploaded here, else the venue's from the box admin. Bigger than before, and with
+  slides on and none uploaded, that side shows the logo and the venue's name large. Switches
+  for the logo and for the venue's name.
+- Every upload is re-encoded with sharp (slides to JPEG of at most 1920 px, the logo to PNG of
+  at most 800 px with its transparency kept), so no metadata or anything hidden in a file is
+  kept, and an SVG is never accepted. Images are served to any screen from `/api/media` (posters,
+  nothing personal) under a new id per upload, cached for good. Staff-only routes upload.
+- sharp adds its own prebuilt libvips to the image. A 48-megapixel upload raised the server's
+  memory by about 64 MB (one upload at a time), well inside the 256 MB limit.
 
 **0.3.1 (published 2026-11-29, on the venue box since 2026-11-29).** A grace period for "Phones only during opening hours": staff set
 how many minutes before opening phones may start, and after closing they may keep going (each 0
@@ -186,7 +203,8 @@ All member storage is behind `MemberStore` (`server/src/members.ts`). `VenueMemb
 - [x] Recovers on its own: it asks the server what it is every 30 s, shows "can't reach the
   server" and keeps trying, reloads on a new client build while nobody is using it, and
   reloads 10 s after a render crash.
-- [x] No animation.
+- [x] No animation, except the slides' fade when staff turn slides on (none with "reduce
+  motion").
 - [ ] **It needs touch, on purpose.** This is a kiosk, not a display: on a TV with no touch it
   shows the keypad and nobody can use it. It isn't meant for "idle TVs show".
 - **Typing:** the keypad is the app's own (0-9, Clear, ⌫), so it works with no keyboard. A real
@@ -242,6 +260,13 @@ strips `basePath()` before it picks the page. The kiosk link staff copy is built
 page's own address, prefix included.
 
 ## Checked by hand on the mock box (`--base /checkin`, headless Chrome)
+- **0.4.0, the kiosk's look:** uploaded a logo and three posters (4:5, 16:9, square) as staff,
+  set "Slides on the left" and 4 seconds. On a box screen at 1920×1080 the slides turned (the
+  second one after 4 s), the keypad panel fit with the keypad ending 16 px above the bottom, a
+  check-in worked, and the slides kept turning under the welcome. "Slides on the right" at
+  1366×768 and 1280×800 (touch laptops) fit. At 800×1280 (upright) the keypad was alone. With
+  the slides deleted, that side showed the logo and the name large. The staff card at 1280 and
+  390 wide: no overflow.
 - **0.3.0, phones** (`/__bargames/dev/off-site?via=…`, `/__bargames/dev/hours?state=…`): with
   both switches on, a phone on "venue-ip" or "local" gets the keypad and checks in; "whitelist"
   and away are refused (staff away too); hours "none" allows it and the staff page says the hours
@@ -274,7 +299,7 @@ Two bugs found this way and fixed: the staff page closed a new kiosk's link stra
 with the on-screen keyboard open the Done button moved as the keyboard closed mid-tap (the
 first-name step is now pinned to the top).
 
-## Tests (`npm test`: 88 pass)
+## Tests (`npm test`: 98 pass)
 - **Shared:** parsing by country, formatting as typed, masking, first names, settings limits,
   the 4 AM day start.
 - **Check-in:** first visit and name step, the repeat window (and the setting), invalid
@@ -289,6 +314,12 @@ first-name step is now pinned to the top).
 - **Kept across a restart:** members, visits, kiosks, and a kiosk's cookie; a half-written
   visit line.
 - **Hooks:** once per new visit, a throwing hook ignored.
+- **Kiosk look:** the defaults; the layout and other choices checked; uploads and changes need
+  staff (a kiosk isn't); a slide re-encoded to JPEG with no EXIF and at most 1920 px, served to any
+  screen with `nosniff` and an immutable cache; an SVG, text, an empty body and a tiny image refused
+  with nothing kept; unknown ids and path tricks 404; order (bad orders refused) and delete; at
+  most 20 slides; the logo kept as a PNG with transparency, replaced and removed; all kept across
+  a restart.
 - **Members on a fake box** (the SDK's own `MemberBook` behind the box's paths):
   - a box screen is a kiosk with no cookie; spoofed headers and standalone are not;
   - the country follows the venue until staff choose one;
@@ -308,7 +339,7 @@ first-name step is now pinned to the top).
 
 ## Container
 - Writes only under `/data`: `admin.json`, `settings.json`, `members.json`, `members-moved.json`,
-  `visits.log`, `kiosks.json`.
+  `visits.log`, `kiosks.json`, `media.json` and `media/` (the slides and the logo).
 - The container test below was run on 0.1.0. The Dockerfile hasn't changed since; the 0.2.0
   image was built by the workflow but hasn't been run as a container yet.
 - Multi-stage `Dockerfile`, `USER node`, `/data` chowned, `linux/amd64` via the workflow.

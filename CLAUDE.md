@@ -47,6 +47,8 @@ npm workspaces, TypeScript, Express 4, React 18 + Vite 5, Node 22, tests with `n
   - `checkin.ts`: the rules (repeat window, PINs, the per-check-in token for the name, a first
     PIN and the phone link). `hooks.ts`: `CheckInHooks`.
   - `bargames.ts`: the event name, venue name, time zone, country and opening hours.
+  - `media.ts`: the kiosk's slides and logo. Every upload is re-encoded with sharp (never kept
+    as sent, never SVG); served to any screen from `/api/media` (posters, nothing personal).
 - `client/`: `/kiosk` KioskPage, `/admin` AdminPage (behind `StaffGate`), `/` KioskPage with
   `phone` (a patron's own phone; HomePage when it may not check in).
 
@@ -61,7 +63,8 @@ npm workspaces, TypeScript, Express 4, React 18 + Vite 5, Node 22, tests with `n
 `members.json` (only while the box doesn't keep the members; emptied when they move),
 `members-moved.json` (the mark that they moved), `visits.log` (`<epoch ms>,<member id>,<visit
 number>` per line), `kiosks.json` (the signing secret and the kiosks), `settings.json` (no
-`country` key means "follow the venue's"), `admin.json`.
+`country` key means "follow the venue's"), `admin.json`, `media.json` with `media/` (the
+slides and logo, a new file name per upload).
 
 ## Testing on this PC
 - `npm test`, `npm run typecheck`, `npm run build`.

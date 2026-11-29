@@ -78,12 +78,12 @@ describe("first names", () => {
 
 describe("settings", () => {
   test("defaults: 4 hours, US, 365 days", () => {
-    assert.deepEqual(DEFAULT_SETTINGS, { name: "", repeatWindowHours: 4, country: "US", retentionDays: 365, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0 });
+    assert.deepEqual(DEFAULT_SETTINGS, { name: "", repeatWindowHours: 4, country: "US", retentionDays: 365, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0, layout: "keypad", slideSeconds: 8, showLogo: true, showName: true });
   });
 
   test("a patch is range-checked", () => {
-    const ok = mergeSettings(DEFAULT_SETTINGS, { repeatWindowHours: 12, country: "GB", retentionDays: 90, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0 });
-    assert.deepEqual(ok.ok && ok.value, { name: "", repeatWindowHours: 12, country: "GB", retentionDays: 90, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0 });
+    const ok = mergeSettings(DEFAULT_SETTINGS, { repeatWindowHours: 12, country: "GB", retentionDays: 90, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0, layout: "keypad", slideSeconds: 8, showLogo: true, showName: true });
+    assert.deepEqual(ok.ok && ok.value, { name: "", repeatWindowHours: 12, country: "GB", retentionDays: 90, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0, layout: "keypad", slideSeconds: 8, showLogo: true, showName: true });
     for (const bad of [{ repeatWindowHours: 0 }, { repeatWindowHours: 25 }, { repeatWindowHours: 1.5 }, { retentionDays: 29 }, { retentionDays: 5000 }, { country: "Narnia" }, { name: 5 }, { phoneCheckIn: "yes" }, null, []]) {
       assert.equal(mergeSettings(DEFAULT_SETTINGS, bad).ok, false, JSON.stringify(bad));
     }

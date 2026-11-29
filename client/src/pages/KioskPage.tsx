@@ -16,12 +16,17 @@
 // The same page is "/" on a patron's own phone (`phone`): when staff turned phone check-in on
 // and the phone is at the venue, it gets the keypad too (see phoneState in server/src/app.ts).
 // There the welcome stays until they tap Done, and "link my phone" opens the link itself.
+//
+// Staff choose the look: the keypad alone, or slides (their posters: the week's events, offers)
+// beside it, left or right. The slides keep turning through a whole check-in; with none
+// uploaded, that side shows the logo large. Phones and upright screens always get the keypad
+// alone.
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { BackToGames } from "@bargames/gamekit/client";
 import { isOnBox, markSharedScreen } from "@bargames/sdk/client";
 import { formatTyping, isPin, MAX_FIRST_NAME, MAX_PIN, MAX_TYPED_DIGITS, MIN_PIN, parsePhone, type CheckInResponse, type KioskState } from "@checkin/shared";
-import { ApiError, kioskApi } from "../api";
+import { ApiError, kioskApi, logoUrl, slideUrl } from "../api";
 import { Qr } from "../Qr";
 import { useVenue } from "../useVenue";
 import { HomePage } from "./HomePage";
@@ -106,6 +111,57 @@ function useWakeLock(on: boolean) {
       void lock?.release().catch(() => undefined);
     };
   }, [on]);
+}
+
+/** Wide enough for slides beside the keypad. */
+function useLandscape(): boolean {
+  const query = "(min-aspect-ratio: 5/4)";
+  const [wide, setWide] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+/** The slides, one after another with a fade. With none, the logo and the venue's name, large. */
+function Slides({ ids, seconds, side, logo, name }: { ids: string[]; seconds: number; side: "left" | "right"; logo?: string; name: string }) {
+  const [n, setN] = useState(0);
+  const key = ids.join(",");
+  useEffect(() => {
+    // Every slide is fetched once now, so a change never waits on the network.
+    for (const id of ids) new Image().src = slideUrl(id);
+    setN(0);
+    if (ids.length < 2) return;
+    const t = setInterval(() => setN((v) => v + 1), seconds * 1000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, seconds]);
+  if (!ids.length) {
+    return (
+      <div className={`k-slides k-slides-${side} k-slides-brand`} aria-hidden="true">
+        {logo && <img className="k-big-logo" src={logo} alt="" />}
+        {name && <div className="k-big-name">{name}</div>}
+      </div>
+    );
+  }
+  // The one before stays underneath while the new one fades in over it.
+  const shown = ids.length > 1 && n > 0 ? [n - 1, n] : [n];
+  return (
+    <div className={`k-slides k-slides-${side}`} aria-hidden="true">
+      {shown.map((i) => {
+        const url = slideUrl(ids[i % ids.length]);
+        return (
+          <div key={i} className={`k-slide${i === n && n > 0 ? " is-new" : ""}`}>
+            <img className="k-slide-fill" src={url} alt="" />
+            <img className="k-slide-img" src={url} alt="" />
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function greeting(w: Welcome): { title: string; line: string } {
@@ -383,14 +439,30 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
     }
   };
 
-  const venueName = isOnBox(venue) ? venue.venue.name : "";
-  const logo = isOnBox(venue) ? venue.game.theme.logoUrl : undefined;
-  const brand = (
+  const look = state?.look;
+  const venueName = look?.showName === false ? "" : isOnBox(venue) ? venue.venue.name : "";
+  // The logo uploaded in Check-in, else the venue's own (box admin, Branding).
+  const logo = look?.showLogo === false ? undefined : look?.logo ? logoUrl(look.logo) : isOnBox(venue) ? venue.game.theme.logoUrl : undefined;
+  const wide = useLandscape();
+  const slideIds = look?.slides ?? [];
+  const side = look?.layout === "slides-right" ? "right" : "left";
+  const slidesOn = !phone && wide && !!look && look.layout !== "keypad" && (slideIds.length > 0 || !!logo || !!venueName);
+  /** With slides the patron's side is a narrower panel, laid out like an upright screen. */
+  const kc = slidesOn ? `kiosk k-panel k-panel-${side === "left" ? "right" : "left"}` : "kiosk";
+  const frame = (content: ReactNode) => (
+    <>
+      {slidesOn && <Slides ids={slideIds} seconds={look.slideSeconds} side={side} logo={logo} name={venueName} />}
+      {content}
+    </>
+  );
+  // With no slides that side already shows the logo and name, large.
+  const fullBrand = (
     <div className="k-brand">
       {logo && <img className="k-logo" src={logo} alt="" />}
       {venueName && <div className="k-venue">{venueName}</div>}
     </div>
   );
+  const brand = slidesOn && !slideIds.length ? null : fullBrand;
 
   if (phase.kind === "loading") return <div className="kiosk k-center" />;
 
@@ -402,7 +474,7 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
   if (phase.kind === "offline") {
     return (
       <div className="kiosk k-center">
-        {brand}
+        {fullBrand}
         <h1>Check-in isn't available right now</h1>
         <p className="k-sub">This screen can't reach the server. It will try again by itself.</p>
       </div>
@@ -412,7 +484,7 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
   if (phase.kind === "not-kiosk") {
     return (
       <div className="kiosk k-center">
-        {brand}
+        {fullBrand}
         <h1>This screen isn't set up as a check-in kiosk</h1>
         <p className="k-sub">
           Staff: open Check-in's settings, choose <strong>Add a kiosk</strong>, then open its link on this screen or enter its code here.
@@ -437,7 +509,7 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
     return (
       <div className="kiosk k-split">
         <div className="k-side">
-          {brand}
+          {fullBrand}
           <h1>Kiosk setup code</h1>
           <div className="k-number k-code" aria-live="polite">
             {code ? code.replace(/(\d{4})(\d+)/, "$1 $2") : <span className="k-placeholder">8 digits</span>}
@@ -458,8 +530,8 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
   }
 
   if (phase.kind === "name") {
-    return (
-      <form className="kiosk k-center k-name" onSubmit={saveName} autoComplete="off">
+    return frame(
+      <form className={`${kc} k-center k-name`} onSubmit={saveName} autoComplete="off">
         <h1>You're checked in!</h1>
         <p className="k-sub">What's your first name? (You can skip this.)</p>
         <input
@@ -496,8 +568,8 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
   if (phase.kind === "pin" || phase.kind === "newpin") {
     const choosing = phase.kind === "newpin";
     const again = choosing && phase.first !== undefined;
-    return (
-      <div className="kiosk k-split">
+    return frame(
+      <div className={`${kc} k-split`}>
         <div className="k-side">
           {brand}
           <h1>{!choosing ? "Enter your PIN" : again ? "Type it once more" : "Choose a PIN"}</h1>
@@ -522,8 +594,8 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
   }
 
   if (phase.kind === "link") {
-    return (
-      <div className="kiosk k-center k-linkphone">
+    return frame(
+      <div className={`${kc} k-center k-linkphone`}>
         <h1>Scan this with your phone's camera</h1>
         <Qr url={phase.url} className="k-qr" />
         <p className="k-sub">Your phone will be yours here: games and apps will know you. The code works once.</p>
@@ -537,8 +609,8 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
   if (phase.kind === "welcome") {
     const w = phase.welcome;
     const g = greeting(w);
-    return (
-      <div className="kiosk k-center k-welcome">
+    return frame(
+      <div className={`${kc} k-center k-welcome`}>
         <div className="k-check" aria-hidden="true">
           ✓
         </div>
@@ -565,8 +637,8 @@ export function KioskPage({ phone = false }: { phone?: boolean }) {
     );
   }
 
-  return (
-    <div className="kiosk k-split">
+  return frame(
+    <div className={`${kc} k-split`}>
       <div className="k-side">
         {brand}
         <h1>Check in</h1>

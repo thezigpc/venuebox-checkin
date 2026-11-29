@@ -231,7 +231,7 @@ describe("the staff page", () => {
 
   test("state and settings", async () => {
     const s = await json<AdminState>(t.get("/api/admin/state", token));
-    assert.deepEqual(s.settings, { name: "", repeatWindowHours: 4, country: "US", retentionDays: 365, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0 });
+    assert.deepEqual(s.settings, { name: "", repeatWindowHours: 4, country: "US", retentionDays: 365, phoneCheckIn: false, hoursOnly: false, hoursEarlyMin: 0, hoursLateMin: 0, layout: "keypad", slideSeconds: 8, showLogo: true, showName: true });
     assert.deepEqual(s.counts, { members: 3, visits: 3, kiosks: 1 });
     assert.equal(s.onBox, false);
     assert.deepEqual([s.members, s.membersProblem, s.countryFromVenue], ["local", null, false]);

@@ -20,14 +20,16 @@ import {
   COUNTRIES,
   LIMITS,
   type AdminState,
+  type KioskLayout,
   type KioskList,
+  type MediaList,
   type MemberSearch,
   type NewKioskInvite,
   type StaffKiosk,
   type StaffMember,
   type Today,
 } from "@checkin/shared";
-import { api, ApiError } from "../api";
+import { api, ApiError, logoUrl, slideUrl } from "../api";
 import { Qr } from "../Qr";
 import { StaffGate, type Staff } from "../StaffGate";
 import { useVenue } from "../useVenue";
@@ -734,6 +736,181 @@ function SettingsCard({
   );
 }
 
+// ------------------------------------------------------------------ kiosk look
+const LAYOUT_CHOICES: { value: KioskLayout; label: string; hint: string }[] = [
+  { value: "keypad", label: "Keypad only", hint: "The number pad fills the screen." },
+  { value: "slides-left", label: "Slides on the left", hint: "Your slides turn on the left, the keypad is on the right." },
+  { value: "slides-right", label: "Slides on the right", hint: "The keypad is on the left, your slides on the right." },
+];
+
+function LookCard({ ctx, state, onSaved, venueLogo }: { ctx: Ctx; state: AdminState; onSaved: () => void; venueLogo?: string }) {
+  const s = state.settings;
+  const [layout, setLayout] = useState<KioskLayout>(s.layout);
+  const [seconds, setSeconds] = useState(String(s.slideSeconds));
+  const [showLogo, setShowLogo] = useState(s.showLogo);
+  const [showName, setShowName] = useState(s.showName);
+  const [saving, setSaving] = useState(false);
+  const [media, setMedia] = useState<MediaList | null>(null);
+  const [uploading, setUploading] = useState("");
+  const { run, notify } = ctx;
+
+  useEffect(() => {
+    void run(api.media).then((m) => m && setMedia(m));
+  }, [run]);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const r = await run(() => api.saveSettings({ layout, slideSeconds: seconds === "" ? NaN : Number(seconds), showLogo, showName }));
+    setSaving(false);
+    if (!r) return;
+    notify("Saved. Kiosks pick it up within half a minute.");
+    onSaved();
+  };
+
+  const addSlides = async (files: FileList | null) => {
+    if (!files?.length || !media) return;
+    const list = [...files];
+    let added = 0;
+    for (const [i, f] of list.entries()) {
+      setUploading(list.length > 1 ? `Adding slide ${i + 1} of ${list.length}…` : "Adding the slide…");
+      const m = await run(() => api.uploadSlide(f));
+      if (!m) break;
+      setMedia(m);
+      added++;
+    }
+    setUploading("");
+    if (added) notify(`${plural(added, "slide")} added. Kiosks show ${added === 1 ? "it" : "them"} within half a minute.`);
+  };
+  const setLogo = async (files: FileList | null) => {
+    const f = files?.[0];
+    if (!f) return;
+    setUploading("Uploading the logo…");
+    const m = await run(() => api.uploadLogo(f));
+    setUploading("");
+    if (m) {
+      setMedia(m);
+      notify("Logo saved. Kiosks show it within half a minute.");
+    }
+  };
+  const move = async (from: number, to: number) => {
+    if (!media || to < 0 || to >= media.slides.length) return;
+    const ids = media.slides.map((x) => x.id);
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    const m = await run(() => api.orderSlides(ids));
+    if (m) setMedia(m);
+  };
+  const remove = async (id: string) => {
+    const m = await run(() => api.deleteSlide(id));
+    if (m) setMedia(m);
+  };
+  const removeLogo = async () => {
+    const m = await run(api.deleteLogo);
+    if (m) setMedia(m);
+  };
+
+  const logoShown = media?.logo ? logoUrl(media.logo.id) : venueLogo;
+  const full = !!media && media.slides.length >= media.maxSlides;
+  return (
+    <form className="card settings look" onSubmit={save}>
+      <h2>Kiosk look</h2>
+      <fieldset className="layouts">
+        <legend>Layout</legend>
+        {LAYOUT_CHOICES.map((c) => (
+          <label key={c.value} className={`layout-choice${layout === c.value ? " is-on" : ""}`}>
+            <input type="radio" name="layout" value={c.value} checked={layout === c.value} onChange={() => setLayout(c.value)} />
+            <span className={`layout-pic layout-${c.value}`} aria-hidden="true">
+              <i />
+              <b />
+            </span>
+            <span className="layout-label">{c.label}</span>
+            <span className="muted small">{c.hint}</span>
+          </label>
+        ))}
+      </fieldset>
+      {layout !== "keypad" && (
+        <p className="muted small">
+          Slides show on screens wider than they are tall. An iPad held upright, or a patron's phone, gets the keypad alone. With no slides, that side shows your logo large.
+        </p>
+      )}
+      <label>
+        Seconds per slide
+        <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={3} value={seconds} onChange={(e) => setSeconds(e.target.value.replace(/[^0-9]/g, ""))} required />
+        <span className="muted small">
+          {LIMITS.slideSeconds[0]} to {LIMITS.slideSeconds[1]}.
+        </span>
+      </label>
+      <label className="switch">
+        <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
+        <span>Show the logo</span>
+        <span className="muted small">The logo you upload below, or else the venue's logo from the box admin (Branding).</span>
+      </label>
+      <label className="switch">
+        <input type="checkbox" checked={showName} onChange={(e) => setShowName(e.target.checked)} />
+        <span>Show the venue's name</span>
+        <span className="muted small">Turn it off when the logo already says it.</span>
+      </label>
+      <button className="primary" disabled={saving}>
+        {saving ? "Saving…" : "Save"}
+      </button>
+
+      <h3>Logo</h3>
+      <div className="logo-row">
+        <div className="logo-box">{logoShown ? <img src={logoShown} alt="The kiosk's logo" /> : <span className="muted small">No logo</span>}</div>
+        <div className="logo-actions">
+          <label className={`button file-button${uploading ? " is-disabled" : ""}`}>
+            {media?.logo ? "Replace logo" : "Upload a logo"}
+            <input type="file" accept="image/png,image/jpeg,image/webp" disabled={!!uploading || !media} onChange={(e) => void setLogo(e.target.files).finally(() => (e.target.value = ""))} />
+          </label>
+          {media?.logo && <Confirm label="Remove" question={venueLogo ? "Use the venue's logo again?" : "Remove the logo?"} yes="Remove" onYes={removeLogo} />}
+          <span className="muted small">
+            {media?.logo
+              ? "Uploaded here, for the kiosk only."
+              : venueLogo
+                ? "This is the venue's logo from the box admin. Upload one to show another on the kiosk."
+                : "A PNG with a see-through background looks best."}
+          </span>
+        </div>
+      </div>
+
+      <h3>
+        Slides {media && <span className="muted small">({media.slides.length} of {media.maxSlides})</span>}
+      </h3>
+      {media && media.slides.length === 0 && <p className="muted small">No slides yet. Add your posters: the week's events, specials, a menu.</p>}
+      {media && media.slides.length > 0 && (
+        <ol className="slide-list">
+          {media.slides.map((sl, i) => (
+            <li key={sl.id}>
+              <img src={slideUrl(sl.id)} alt={`Slide ${i + 1}`} loading="lazy" />
+              <div className="slide-actions">
+                <button type="button" disabled={i === 0} onClick={() => void move(i, i - 1)} aria-label={`Move slide ${i + 1} earlier`}>
+                  ←
+                </button>
+                <button type="button" disabled={i === media.slides.length - 1} onClick={() => void move(i, i + 1)} aria-label={`Move slide ${i + 1} later`}>
+                  →
+                </button>
+                <Confirm label="Delete" question="Delete it?" yes="Delete" onYes={() => remove(sl.id)} />
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="slide-add">
+        <label className={`button file-button${full || uploading ? " is-disabled" : ""}`}>
+          Add slides
+          <input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={full || !!uploading || !media} onChange={(e) => void addSlides(e.target.files).finally(() => (e.target.value = ""))} />
+        </label>
+        <span className="muted small" role="status">
+          {uploading ||
+            (full
+              ? "That's the most slides a kiosk can have. Delete one to add another."
+              : `JPG, PNG or WebP, up to ${media?.maxUploadMb ?? 15} MB each. On a widescreen kiosk the slide side is about square; a picture of any other shape is shown whole, over a blurred copy of itself.`)}
+        </span>
+      </div>
+    </form>
+  );
+}
+
 function PrivacyCard({ ctx, state }: { ctx: Ctx; state: AdminState }) {
   const where = state.onBox ? "this box" : "this server";
   const onBoxMembers = state.members === "box";
@@ -913,6 +1090,15 @@ function StaffPage({ staff }: { staff: Staff }) {
             state={state}
             onSaved={() => setChanged((n) => n + 1)}
             onBox={isOnBox(venue)}
+          />
+        )}
+        {state && (
+          <LookCard
+            key={`look-${state.settings.layout}-${state.settings.slideSeconds}-${state.settings.showLogo}-${state.settings.showName}`}
+            ctx={ctx}
+            state={state}
+            onSaved={() => setChanged((n) => n + 1)}
+            venueLogo={isOnBox(venue) ? venue.game.theme.logoUrl : undefined}
           />
         )}
         {state && <PrivacyCard ctx={ctx} state={state} />}
